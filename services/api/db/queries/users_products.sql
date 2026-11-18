@@ -41,6 +41,7 @@ SELECT
 FROM products p
 LEFT JOIN skus s ON s.product_id = p.id
 WHERE p.status = 'ON_SALE'
+  AND p.delivery_type = 'PHYSICAL'
   AND (sqlc.narg('q')::text IS NULL OR p.title ILIKE '%' || sqlc.narg('q')::text || '%')
   AND (sqlc.narg('category')::text IS NULL OR p.category = sqlc.narg('category')::text)
 GROUP BY p.id
@@ -50,11 +51,12 @@ LIMIT sqlc.arg('lim')::int OFFSET sqlc.arg('off')::int;
 -- name: CountProducts :one
 SELECT COUNT(*)::bigint FROM products p
 WHERE p.status = 'ON_SALE'
+  AND p.delivery_type = 'PHYSICAL'
   AND (sqlc.narg('q')::text IS NULL OR p.title ILIKE '%' || sqlc.narg('q')::text || '%')
   AND (sqlc.narg('category')::text IS NULL OR p.category = sqlc.narg('category')::text);
 
 -- name: GetProductByID :one
-SELECT * FROM products WHERE id = sqlc.arg('id')::uuid LIMIT 1;
+SELECT * FROM products WHERE id = sqlc.arg('id')::uuid AND delivery_type = 'PHYSICAL' LIMIT 1;
 
 -- name: ListSkusByProduct :many
 SELECT * FROM skus WHERE product_id = sqlc.arg('product_id')::uuid ORDER BY price_cents, id;

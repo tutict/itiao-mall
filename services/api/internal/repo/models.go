@@ -40,6 +40,42 @@ type MerchantProfile struct {
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 }
 
+type Module struct {
+	Key         string             `json:"key"`
+	Capability  string             `json:"capability"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	Version     string             `json:"version"`
+	Status      string             `json:"status"`
+	RolloutPct  int16              `json:"rollout_pct"`
+	Config      []byte             `json:"config"`
+	DependsOn   []string           `json:"depends_on"`
+	InstalledAt pgtype.Timestamptz `json:"installed_at"`
+	EnabledAt   pgtype.Timestamptz `json:"enabled_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ModuleFeature struct {
+	ModuleKey   string             `json:"module_key"`
+	FeatureKey  string             `json:"feature_key"`
+	Name        string             `json:"name"`
+	Description string             `json:"description"`
+	Enabled     bool               `json:"enabled"`
+	Config      []byte             `json:"config"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ModuleRule struct {
+	ID        int64              `json:"id"`
+	ModuleKey string             `json:"module_key"`
+	Scope     string             `json:"scope"`
+	Subject   string             `json:"subject"`
+	State     string             `json:"state"`
+	Note      string             `json:"note"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Order struct {
 	ID             string             `json:"id"`
 	OrderNo        string             `json:"order_no"`
@@ -89,6 +125,7 @@ type Product struct {
 	SubmittedAt  pgtype.Timestamptz `json:"submitted_at"`
 	ReviewedBy   pgtype.UUID        `json:"reviewed_by"`
 	ReviewedAt   pgtype.Timestamptz `json:"reviewed_at"`
+	DeliveryType string             `json:"delivery_type"`
 }
 
 type RefreshToken struct {
@@ -102,6 +139,68 @@ type RefreshToken struct {
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 	RotatedAt pgtype.Timestamptz `json:"rotated_at"`
 	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type ResourcesDownloadAudit struct {
+	ID         int64              `json:"id"`
+	ResourceID pgtype.UUID        `json:"resource_id"`
+	UserID     pgtype.UUID        `json:"user_id"`
+	TicketHash []byte             `json:"ticket_hash"`
+	Action     string             `json:"action"`
+	Outcome    string             `json:"outcome"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type ResourcesDownloadTicket struct {
+	TokenHash  []byte             `json:"token_hash"`
+	ResourceID string             `json:"resource_id"`
+	UserID     string             `json:"user_id"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	ConsumedAt pgtype.Timestamptz `json:"consumed_at"`
+	CreatedAt  pgtype.Timestamptz `json:"created_at"`
+}
+
+type ResourcesEntitlement struct {
+	ID         string             `json:"id"`
+	ResourceID string             `json:"resource_id"`
+	UserID     string             `json:"user_id"`
+	OrderID    pgtype.UUID        `json:"order_id"`
+	GrantedAt  pgtype.Timestamptz `json:"granted_at"`
+	RevokedAt  pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type ResourcesItem struct {
+	ID               string             `json:"id"`
+	MerchantID       string             `json:"merchant_id"`
+	ProductID        string             `json:"product_id"`
+	SkuID            string             `json:"sku_id"`
+	Status           string             `json:"status"`
+	ObjectKey        *string            `json:"object_key"`
+	OriginalFilename string             `json:"original_filename"`
+	ContentType      string             `json:"content_type"`
+	FileSizeBytes    int64              `json:"file_size_bytes"`
+	Sha256           string             `json:"sha256"`
+	ScanStatus       string             `json:"scan_status"`
+	ScanError        string             `json:"scan_error"`
+	RejectReason     string             `json:"reject_reason"`
+	ReviewedBy       pgtype.UUID        `json:"reviewed_by"`
+	ReviewedAt       pgtype.Timestamptz `json:"reviewed_at"`
+	Version          int32              `json:"version"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+}
+
+type ResourcesScanJob struct {
+	ID          string             `json:"id"`
+	ResourceID  string             `json:"resource_id"`
+	ObjectKey   string             `json:"object_key"`
+	Status      string             `json:"status"`
+	Attempts    int32              `json:"attempts"`
+	AvailableAt pgtype.Timestamptz `json:"available_at"`
+	LockedUntil pgtype.Timestamptz `json:"locked_until"`
+	LastError   string             `json:"last_error"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type Sku struct {

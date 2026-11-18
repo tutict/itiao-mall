@@ -182,8 +182,40 @@ class Mutation:
     why: str
     note: str = ""
 
+    # 这条变异的捕获测试是否**需要活库**。
+    #
+    # 存在的理由不是方便，是一件实测出来的假红：脚本原先无条件注入
+    # DATABASE_URL，而 `internal/modules` 包里同时住着不需要库的判定测试
+    # （store/registry/validate）和需要库的四方对账测试（contract_test.go）。
+    # 于是 PostgreSQL 一停，**整包**基线红，报告是「基线不通过 ——
+    # 先让测试全绿再来验守卫」，而实际上要验的 15 条里没有一条碰数据库。
+    #
+    # 方向与铁律 18 那条相反：那里是 skip 被当成通过（假绿），
+    # 这里是"库停"被当成"测试坏了"（假红）。两者都是**环境状态冒充测试结论**。
+    needs_db: bool = True
+
     # 运行期填充
     original: bytes = field(default=b"", repr=False)
+
+
+def _db_reachable(dsn: str) -> bool:
+    """只判断"TCP 能不能连上"，不跑任何查询。
+
+    刻意不 import 驱动：harness 的运行环境未必有 pgx 可用，
+    而"库在不在"只需要一个 TCP 握手。用 socket 而不是驱动，顺带避免了
+    "探测本身把驱动错误当成库不可达"这类误判。
+    """
+    import socket
+    from urllib.parse import urlparse
+
+    u = urlparse(dsn)
+    host = u.hostname or "localhost"
+    port = u.port or 5432
+    try:
+        with socket.create_connection((host, port), timeout=2):
+            return True
+    except OSError:
+        return False
 
 
 MUTATIONS: list[Mutation] = [
@@ -499,8 +531,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         ident="M25 商户侧商品查询漏掉 merchant_id 条件（跨租户越权）",
         rel_path="services/api/internal/repo/merchant_products.sql.go",
-        old="LEFT JOIN skus s ON s.product_id = p.id\nWHERE p.merchant_id = $1::uuid\n  AND ($2::text IS NULL OR p.status = $2::text)",
-        new="LEFT JOIN skus s ON s.product_id = p.id\nWHERE ($2::text IS NULL OR p.status = $2::text)",
+        old="LEFT JOIN skus s ON s.product_id = p.id\nWHERE p.merchant_id = $1::uuid\n  AND p.delivery_type = 'PHYSICAL'\n  AND ($2::text IS NULL OR p.status = $2::text)",
+        new="LEFT JOIN skus s ON s.product_id = p.id\nWHERE $1::uuid IS NOT NULL\n  AND p.delivery_type = 'PHYSICAL'\n  AND ($2::text IS NULL OR p.status = $2::text)",
         expect_fail=["TestMerchantProduct_CrossTenantIsolation"],
         why="漏掉这个条件，商户的商品列表就变成全平台商品列表 —— "
         "而 200 响应对越权没有任何异常特征，客户端完全看不出来",
@@ -546,8 +578,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         ident="M30 删除条件放开到在售商品",
         rel_path="services/api/internal/repo/merchant_products.sql.go",
-        old="WHERE id = $1::uuid\n  AND merchant_id = $2::uuid\n  AND status IN ('DRAFT', 'REJECTED')",
-        new="WHERE id = $1::uuid\n  AND merchant_id = $2::uuid\n  AND status <> 'PENDING_REVIEW'",
+        old="WHERE id = $1::uuid\n  AND merchant_id = $2::uuid\n  AND delivery_type = 'PHYSICAL'\n  AND status IN ('DRAFT', 'REJECTED')",
+        new="WHERE id = $1::uuid\n  AND merchant_id = $2::uuid\n  AND delivery_type = 'PHYSICAL'\n  AND status <> 'PENDING_REVIEW'",
         expect_fail=["TestDeleteProduct_RejectsOnSale"],
         why="在售商品有历史订单引用其 SKU。删掉会让那些订单的明细失去归属",
     ),
@@ -610,9 +642,10 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         ident="M35 请求体上限的边界写成 >=（正好等于上限被拒）",
         rel_path="services/api/internal/httpapi/hardening.go",
-        old="\t\t\t\tif r.ContentLength > maxBytes {",
-        new="\t\t\t\tif r.ContentLength >= maxBytes {",
+        old="\t\t\t\tif r.ContentLength > limit {",
+        new="\t\t\t\tif r.ContentLength >= limit {",
         expect_fail=["TestBodyLimit_ExactLimitPasses"],
+        needs_db=False,
         why="差一错误：恰好 1 MiB 的合法请求被挡掉。只有「超限」和「正常」"
         "两条断言时抓不到它 —— 必须有「恰好等于上限」这一条",
     ),
@@ -1054,6 +1087,313 @@ MUTATIONS: list[Mutation] = [
         "M64 改的是「拿路径的哪个字段」。三条各自的守卫不可互相替代 —— "
         "LookalikePaths 那条在 M64 下照样全绿（那些路径的 Path 本来就不匹配）。",
     ),
+    # ---- 模块化地基（里程碑 A + B）------------------------------------------
+    #
+    # 这一批的共同点：模块化最贵的失败模式不是"模块没起来"（那是显式报错），
+    # 而是**静默的判定错误** —— 一个用户看不到社区、两个模块被一个旋钮绑死、
+    # 白名单形同虚设。它们全都不会让任何进程退出，只能靠这些守卫抓住。
+    Mutation(
+        ident="M65 模块门禁对不可见路径改回 403",
+        rel_path="services/api/internal/httpapi/module_gate.go",
+        old="\t\t\tWriteProblem(w, r, domain.ErrNotFound)",
+        new="\t\t\tWriteProblem(w, r, domain.ErrForbidden)",
+        expect_fail=["TestModuleGate_DisabledModuleReturns404"],
+        why="403 会**确认「这个功能存在，只是你不配用」**。而模块不可见要表达的恰恰是"
+        "「这个部署上没有这个东西」。改回 403 等于把模块清单变成一个存在性探测接口："
+        "攻击者对每个 /api/v1/<候选> 打一发，403 告诉他「这里有个关着的模块」，"
+        "404 才是「这里什么都没有」—— 两者的信息量差着一个量级。",
+        needs_db=False,
+        note="这条与 M75（scope 映射错）是**两个不同的方向**：M75 改的是「谁被判成谁」，"
+        "本条改的是「不可见时说什么」。后者泄露信息，前者造成误判。",
+    ),
+    Mutation(
+        ident="M66 模块门禁对 admin 也去查分域规则",
+        rel_path="services/api/internal/httpapi/module_gate.go",
+        old="\t\t\tscope = modules.ScopeForRole(claims.Role)",
+        new="\t\t\tscope = modules.ScopeUser",
+        expect_fail=["TestModuleGate_AdminNotAffectedByUserRules"],
+        why="ScopeForRole 对 admin 返回空串（平台侧永远全可见），"
+        "把它改成 ScopeUser 之后 admin 会落进 user scope 的规则集："
+        "任何一条针对某个用户的白名单/黑名单都可能拦下管理员 ——"
+        "现象是「管理员在自己创建的灰度名单里看不到模块」，"
+        "而管理员按定义不该受用户侧规则管（他就是要能看到并调整全局状态）。",
+        needs_db=False,
+        note="这条第一次跑时是「未证明」，而根因不在变异体、在守卫本身："
+        "TestModuleGate_AdminNotAffectedByUserRules 原来只钉了"
+        "「alice 的黑名单不影响 admin-1」—— 而 admin-1 本来就不匹配 alice 的规则，"
+        "所以哪怕 scope 被错映射成 ScopeUser，那条断言照样绿。"
+        "真正会咬人的形态是**规则的主体恰好就是管理员自己的 UserID**"
+        "（moduleGate 传的就是 claims.UserID，admin 账号同样有）。"
+        "补上那条断言后本条才变绿 —— 一个恒真的守卫比没有更危险，"
+        "因为它让人以为 admin 侧已经验过了。",
+    ),
+    Mutation(
+        ident="M67 分桶不再把模块名写进哈希",
+        rel_path="services/api/internal/modules/store.go",
+        old="\t_, _ = h.Write([]byte(moduleKey))\n",
+        new="",
+        expect_fail=["TestBucket_StableAndInRange"],
+        why="所有模块对同一用户给出**同一个桶**，于是两个被设计为独立旋钮的模块被绑死："
+        "运营给社区开 10% 灰度时，视频也被连带打开 —— 而视频在数据库里仍是 DISABLED。"
+        "这个 bug 的隐蔽之处在于每一条单独看都对：社区的灰度确实生效了、视频的库状态确实没变，"
+        "只有「两个模块的可见性不再独立」这件事没有任何一条断言在看。",
+        needs_db=False,
+    ),
+    Mutation(
+        ident="M68 分桶丢掉模块名与主体之间的分隔符",
+        rel_path="services/api/internal/modules/store.go",
+        old="\t_, _ = h.Write([]byte{0})\n",
+        new="",
+        expect_fail=["TestBucket_StableAndInRange"],
+        why="没有分隔符时 (\"community\",\"videoU1\") 与 (\"communityvideo\",\"U1\") "
+        "哈希到同一个字节流。两组**完全不同的 (模块, 主体)** 拿到同一个桶 ——"
+        "于是「给视频灰度」这件事会顺带改变某个社区用户的可见性。"
+        "它只在模块名互为前缀时发作，而模块名互为前缀恰恰是常态（community / community_video）。",
+        needs_db=False,
+        note="与 M67 是两个不同方向：M67 拿掉的是「模块这一维」，本条拿掉的是「模块与主体的分隔」。"
+        "去掉模块名会让**所有**模块对齐，去掉分隔符只在特定命名下发作 —— "
+        "后者若只有 M67 那条断言，两者都会真空通过。",
+    ),
+    Mutation(
+        ident="M69 灰度分桶不再限定 user scope",
+        rel_path="services/api/internal/modules/store.go",
+        old="\tif scope == ScopeUser && subject != \"\" {",
+        new="\tif subject != \"\" {",
+        expect_fail=["TestVisible_MerchantScope", "TestModuleGate_MerchantScopeNotAffectedByRollout"],
+        why="商户开始吃百分比灰度。这条之所以要单独守住，是因为商户的灰度在产品上"
+        "**没有对应物**：商户是 B 端签约方，「10% 的商户能看到视频导购」既不能运营也没意义。"
+        "放开之后，管理员给某个模块设灰度会随机让一批商户的功能消失，"
+        "而他们的反应不是「我在灰度里」，而是「系统不稳定」。",
+        needs_db=False,
+        note="测试里两条断言分别覆盖进程内判定（store 层）与中间件路径（gate 层），"
+        "少一条时另一条仍可能全绿 —— 按铁律 19，两处实现都要有判据。",
+    ),
+    Mutation(
+        ident="M70 显式规则的黑名单被当成放行",
+        rel_path="services/api/internal/modules/store.go",
+        old="\t\t\treturn st == StatusEnabled\n",
+        new="\t\t\t_ = st\n\t\t\treturn true\n",
+        expect_fail=[
+            "TestVisible_PriorityOrder",
+            "TestModuleGate_BlacklistRuleBeatsGlobalEnable",
+        ],
+        why="module_rules 里同时有白名单（ENABLED）与黑名单（DISABLED）两种 state。"
+        "把判定改成「命中任何规则就放行」之后，黑名单完全失效 ——"
+        "而黑名单是灰度期间的标准动作：某用户反馈内容不合适，先把他摘出去，"
+        "而不是把整个模块停掉（停掉会影响所有已被放进来的人）。"
+        "后果是**运营已经执行了处置，用户的可见性却没有任何变化**，"
+        "且没有任何报错 —— 唯一能发现这件事的是那条断言。",
+        needs_db=False,
+        note="两处细节都不是随手写的。第一，变异体保留 `_ = st` 而不写成 `return true`："
+        "那样会让 st 变成未使用变量、**包编译不过**，而 harness 只能报「只有包级失败，"
+        "没有具名测试」—— 那证明的是文件坏了，不是守卫无牙。第二，不用 "
+        "`return st != StatusDisabled`：state 只有两值，它与原式**语义等价**，"
+        "施加后测试全绿 —— 一个抓不到任何东西的变异体比没有更坏（铁律 26）。"
+        "白名单那侧的正控制同样不可省：只测「白名单还放行」的话，"
+        "一个「一律返回 true」的坏实现能让它全绿。",
+    ),
+    Mutation(
+        ident="M71 显式规则优先于全局启用的次序被颠倒",
+        rel_path="services/api/internal/modules/store.go",
+        old="\tif sn.status[moduleKey] == StatusEnabled {\n\t\treturn true\n\t}\n\tif scope == ScopeUser && subject != \"\" {",
+        new="\tif scope == ScopeUser && subject != \"\" {\n\t\tif _, ok := sn.rules[moduleKey][scope+\"\\x00\"+subject]; ok {\n\t\t\t// 被规则命中但全局开着 → 交给下面的兜底\n\t\t} else if sn.status[moduleKey] == StatusEnabled {\n\t\t\treturn true\n\t\t}\n\t}\n\tif scope == \"__never__\" {",
+        expect_fail=["TestVisible_PriorityOrder", "TestModuleGate_WhitelistRuleBeatsGlobalDisable"],
+        why="四个方向里**最难在测试报告里看懂**的一个：四步判定被改成"
+        "「规则命中时不看 state，无条件往下走」。全局启用 + 用户黑名单的组合下，"
+        "用户重新可见 —— 与 M70 的现象恰好相反。"
+        "两条必须都在：M70 是「规则命中就放行」，本条是「规则命中就跳过规则」，"
+        "只测其一时另一条的错误实现会漏过去。",
+        needs_db=False,
+    ),
+    Mutation(
+        ident="M72 TTL 判定永远不算过期",
+        rel_path="services/api/internal/modules/store.go",
+        old="\tstale := !s.loadedOK || now.Sub(s.loadedAt) > s.ttl",
+        new="\tstale := false && (!s.loadedOK || now.Sub(s.loadedAt) > s.ttl)",
+        expect_fail=["TestStore_TTLRefresh", "TestModuleGate_TTLHealsAfterChange"],
+        why="pub/sub 是**尽力而为**的通知，不是可靠投递：订阅端断线、或消息在断线窗口里 "
+        "被发出，那次变更就永久丢失。TTL 是唯一的兜底。"
+        "把 stale 钉成 false 等于宣布「兜底不存在」——"
+        "结果是单次运维改动的效果**取决于当时 Redis 订阅是否健康**，"
+        "不可复现、无法排查、且没有任何一行日志会说话。",
+        needs_db=False,
+        note="保留 loadedOK 与时间比较的表达式形状、只改布尔值，是为了证明它仍然**能编译**："
+        "「恒为 false」这种坏实现最容易被写成编译不过的形式，那样证明的是文件坏了。",
+    ),
+    Mutation(
+        ident="M73 商户角色被映射到 user scope",
+        rel_path="services/api/internal/modules/store.go",
+        old='\tcase "merchant":\n\t\treturn ScopeMerchant',
+        new='\tcase "merchant":\n\t\treturn ScopeUser',
+        expect_fail=["TestVisible_MerchantScope", "TestModuleGate_MerchantScopeNotAffectedByRollout"],
+        why="商户的灰度/黑名单规则**全部失效**，转而去吃用户侧的规则集。"
+        "后果有两条方向相反的：给某个用户加的黑名单会连带把该商户账号（在 user 表里同 ID）"
+        "也摘掉；反过来商户想单独被灰度时根本做不到。"
+        "与 M69 的区别：M69 是「商户也吃百分比」，本条是「商户吃错了**那张表**」。"
+        "两者可互相掩盖 —— 只测「商户不被百分比影响」时，M73 全绿。",
+        needs_db=False,
+    ),
+    Mutation(
+        ident="M74 模块前缀与核心前缀的重叠检查被跳过",
+        rel_path="services/api/internal/modules/module.go",
+        old="\t\tif overlapsPrefix(prefix, cp) {",
+        new="\t\tif false && overlapsPrefix(prefix, cp) {",
+        expect_fail=["TestValidate_RejectsCorePrefixOverlap"],
+        why="**全文最贵的一条不变式**。模块占用核心前缀（如 `/api/v1/products`）后，"
+        "模块一关就把核心功能一起关掉 —— 现象是「商城突然没有商品了」，"
+        "而排查方向会完全指错（去看商品而不是去看模块开关）。"
+        "改法用 `false &&` 而不是删整段，是为了保住编译并让变异最小。",
+        needs_db=False,
+        note="正向控制同样不可省：TestValidate_AcceptsNonOverlappingSimilarPrefix 钉的是"
+        "「段边界不同的合法前缀必须放行」。只有拒绝用例的话，一个「一律拒绝」的坏实现"
+        "能让它全绿 —— 那会把所有合法模块都堵死，于是没人愿意加新模块。",
+    ),
+    Mutation(
+        ident="M75 模块前缀不再被强制等于 /api/v1/<key>",
+        rel_path="services/api/internal/modules/module.go",
+        old='\tif want := "/api/v1/" + key; prefix != want {',
+        new='\tif want := "/api/v1/" + key; !strings.HasPrefix(prefix, want) {',
+        expect_fail=["TestValidate_RejectsPrefixNotMatchingKey", "TestValidate_RejectsBareV1Prefix"],
+        why="前缀可以比 key 更深（`/api/v1/community/v2`），于是「从路径反推模块」"
+        "失去唯一依据：ModuleForPath 逐段查找会在 `/api/v1/community` 这一段停下，"
+        "而按Prefix 建的那条 map 里只有 `/api/v1/community/v2` —— "
+        "结果是**模块已注册、有前缀、有开关，却永远匹配不上任何请求**，"
+        "所有它的端点静默 404，且门禁日志里不会有任何异常。",
+        needs_db=False,
+        note="这条第一次跑时是「未证明」，根因在守卫的用例只覆盖了一个方向："
+        "原来只有 `/api/v1/other`（同长异名），而它被 `!=` 和 `HasPrefix` **同时**拒 ——"
+        "于是这条坏实现在那条用例下完全不可见。补上「更深」两个方向后才咬得住。"
+        "**一条 deny 型守卫至少要覆盖它所防的三个方向：更短 / 同长异名 / 更深。**"
+        "只测一个方向时，那个方向的坏实现会真空通过。",
+    ),
+    Mutation(
+        ident="M76 重叠判定退回裸 HasPrefix（段边界丢失）",
+        rel_path="services/api/internal/modules/module.go",
+        old='\treturn a == b || strings.HasPrefix(a, b+"/") || strings.HasPrefix(b, a+"/")',
+        new="\treturn strings.HasPrefix(a, b) || strings.HasPrefix(b, a)",
+        expect_fail=["TestValidate_RejectsUnsafeKey"],
+        why="方向与 M74 **完全相反**：M74 是把检查放松到不检查（漏拒），"
+        "本条是把检查收紧到误拒（错拒）。裸 HasPrefix 会认为 `/api/v1/community` 与"
+        "`/api/v1/communityx` 重叠 —— 一个完全合法的模块被启动期拒绝，"
+        "而报错信息说的是「与核心前缀重叠」，会让人去查核心前缀清单。"
+        "「过宽」和「过松」是方向相反的失败，各自需要自己的断言。",
+        needs_db=False,
+        note="这条**只**被 TestValidate_RejectsUnsafeKey 抓住，而且是被它的**正向控制段**"
+        "抓住的：key 为 `\"a\"` 时前缀是 `/api/v1/a`，裸 HasPrefix 判它与核心前缀 "
+        "`/api/v1/auth` 重叠 → 合法 key 被拒。"
+        "原来指定的 TestValidate_AcceptsNonOverlappingSimilarPrefix 抓不到它 —— "
+        "那条用例的前缀都更长，段边界差异恰好不落在比较点上。"
+        "**教训：写 expect_fail 时不能只看用例名字里像不像，得看它实际断言了什么。**"
+        "这也是铁律 20 说的事：deny-list 类守卫不配放行断言，就永远不知道自己过宽。",
+    ),
+    Mutation(
+        ident="M77 capability 唯一性检查被跳过",
+        rel_path="services/api/internal/modules/registry.go",
+        old="\t\tif prev.Capability() == m.Capability() {",
+        new="\t\tif false && prev.Capability() == m.Capability() {",
+        expect_fail=["TestNewRegistry_RejectsDuplicateCapability"],
+        why="两个模块满足同一 capability 时，「切换」的语义要靠人工判定谁替换谁。"
+        "注册表放行之后，数据库侧的 `modules_one_enabled_per_capability` 唯一索引"
+        "仍会在**运行时**拒绝第二个 —— 于是故障从「启动时给出可读的错误」"
+        "退化成「管理员在界面上点了启用，收到一个来自索引的 409」，"
+        "而他完全不知道这两个模块是互斥关系。",
+        needs_db=False,
+        note="注意这条的分界：编译期校验（这里）与运行期约束（DB 索引）**都在**才算完备，"
+        "少任何一条都会让另一个成为孤零零的兜底。",
+    ),
+    Mutation(
+        ident="M78 依赖必须已注册这条检查被跳过",
+        rel_path="services/api/internal/modules/registry.go",
+        old="\t\t\tif _, ok := r.byKey[dep]; !ok {",
+        new="\t\t\tif _, ok := r.byKey[dep]; false && !ok {",
+        expect_fail=["TestNewRegistry_RejectsUnknownDependency"],
+        why="允许「依赖一个还没注册的模块」把失败**推迟到运行期**："
+        "管理员在界面上启用模块 A（它依赖 B），启用检查去查 B 的状态 —— "
+        "而 B 不在注册表里，于是要么 nil 解引用崩掉，要么（更糟）被当成"
+        "「依赖未启用」给出一个人为的报错，管理员完全看不出"
+        "真正的问题是**B 这个模块在代码里根本不存在**。",
+        needs_db=False,
+    ),
+    Mutation(
+        ident="M79 模块清单端点从策略表里消失",
+        rel_path="services/api/internal/httpapi/access.go",
+        old='\t\t{level: levelPublic, prefix: "/api/v1/modules", methods: []string{http.MethodGet}},\n',
+        new="",
+        expect_fail=["TestModuleAdmin_AccessMatrix", "TestRoutePolicy_CoversEveryContractEndpoint"],
+        why="策略表零值是 `levelDeny`（刻意 fail-closed），所以漏登记的后果是"
+        "**未登录用户打模块清单得到 401** —— 而前端会把这理解成"
+        "「这个部署没有任何模块」，于是首页静默不显示社区/视频入口。"
+        "没有报错、没有日志、契约里那个端点确实存在。"
+        "这就是那条覆盖式守卫存在的理由：新增端点不登记，对账会立刻报出来。",
+        needs_db=False,
+        note="这条同时被两条守卫抓住，且**方向互补**：AccessMatrix 钉住"
+        "「匿名/普通用户打管理面被拒」，CoversEveryContractEndpoint 钉住"
+        "「契约里的每个端点都有策略」。只删一条策略行时后者先红；"
+        "把策略写成 levelPublic 时前者先红。",
+    ),
+    Mutation(
+        ident="M80 公开路径不再注入 claims（已登录用户被当成匿名）",
+        rel_path="services/api/internal/httpapi/router.go",
+        old='\t\t\t\tif raw := bearerToken(r); raw != "" {\n'
+            '\t\t\t\t\tif claims, err := issuer.ParseAccess(raw); err == nil {\n'
+            '\t\t\t\t\t\tnext.ServeHTTP(w, r.WithContext(auth.WithClaims(r.Context(), claims)))\n'
+            '\t\t\t\t\t\treturn\n'
+            '\t\t\t\t\t}\n'
+            '\t\t\t\t}\n',
+        new="",
+        expect_fail=["TestAuthGate_PublicPathStillCarriesClaims"],
+        why="**本轮最难定位的一个缺陷，冒烟跑了三轮才找到这一行。** "
+        "GET /api/v1/modules 登记为 levelPublic（未登录要能读模块清单，"
+        "首页形态不能等登录后才决定），而 levelPublic 分支直接 ServeHTTP —— "
+        "**claims 根本没进 context**。于是 handler 只能按匿名判定："
+        "scope 为空 → 第一步显式规则命中不了 → **白名单、黑名单、灰度对所有登录用户全部失效**。\n"
+        "        它难在哪儿：端点返回 200、JSON 格式正确、匿名那条路也对，"
+        "连管理端点读回规则都正常。唯一的症状是「运营给某用户开了白名单，用户却看不到」，"
+        "而这与「规则没写进库」**完全同形** —— 两者从外部无法区分。\n"
+        "        排查时依次排除了：store 判定（单测全绿）、真库+真 loader+真 Reload"
+        "（专门写了 diag 测试，返回 true）、claims.uid 与 user.id 是否一致（相等）、"
+        "策略表是否登记（已登记）。每一层单独看都对，断点只在「HTTP 之上没人注入身份」。",
+        needs_db=False,
+        note="修法是「尽力解析」：token 存在且能解析就注入，解析失败仍按匿名放行"
+        "（拿过期 token 打公开端点应看到公开内容，而不是 401）。"
+        "**断言里三个方向都要有**：带合法 token → claims 在；不带 → 200 且 claims 缺席；"
+        "带损坏 token → 仍 200 且按匿名。只写第一个的话，"
+        "一个「把所有请求都注入 claims」的坏实现能让它全绿。",
+    ),
+    Mutation(
+        ident="M81 模块前缀写成一条大前缀 /api/v1",
+        rel_path="services/api/internal/httpapi/access.go",
+        old="\t\t\ttable = append(table, access{\n"
+            "\t\t\t\tlevel:  levelAnyRole,\n"
+            "\t\t\t\tprefix: m.RoutePrefix(),\n"
+            "\t\t\t})\n"
+            "\t\t}\n"
+            "\t}",
+        new="\t\t\ttable = append(table, access{\n"
+            "\t\t\t\tlevel:  levelAnyRole,\n"
+            "\t\t\t\tprefix: m.RoutePrefix(),\n"
+            "\t\t\t})\n"
+            "\t\t}\n"
+            "\t\ttable = append(table, access{level: levelAnyRole, prefix: \"/api/v1\"})\n"
+            "\t}",
+        expect_fail=["TestRoutePolicy_ModuleEntriesAreExact"],
+        why="铁律 3 说过「公开端点逐条列举，绝不用大前缀 —— 大前缀是 fail-open」。"
+        "模块前缀是**唯一**按注册表批量登记的那一类，于是它也是唯一可能被写宽的地方："
+        "将来模块加自己的子接口（比如 `/api/v1/community/admin`）会被这条大前缀顺带放行，"
+        "而没有任何信号表明它是被顺带放行的。",
+        needs_db=False,
+        note="这条**第一次施加时守卫全绿**，而且是两重原因叠加："
+        "① 当时只有 `NilRegistryDeniesModulePaths` 那条正控制，"
+        "而它只在 `reg=nil` 分支上跑，变异却加在 `reg!=nil` 分支里 —— "
+        "两条断言看着互补，**实际零重叠**；"
+        "② 补的 `ModuleEntriesAreExact` 第一版用 `strings.HasPrefix(a.prefix, \"/api/v1/\")` "
+        "过滤候选，而最典型的写宽恰恰是加一条 **`/api/v1`（不带尾斜杠）** —— "
+        "它不以 `/api/v1/` 开头，被那条 continue 直接跳过。\n"
+        "        教训两条：**正控制要与被测分支在同一路径上**，"
+        "「看着互补」不等于「真的重叠」；"
+        "**过滤条件里的精确字面量要先问「最坏情况绕过它需要什么形态」**。"
+        "第三次施加才被两条断言同时抓住（大前缀检测 + 每模块唯一覆盖检测）。",
+    ),
 ]
 
 
@@ -1230,16 +1570,53 @@ def main() -> int:
 
         baseline_code, _, baseline_raw = go_test(PACKAGES)
         if baseline_code != 0:
-            print("基线不通过 —— 先让测试全绿再来验守卫。")
-            print(baseline_raw)
-            return 2
-        print("基线：./internal/... 全部通过\n", flush=True)
+            # 库不可达时**不要**直接报"基线不通过"。那个结论是假的：
+            # 失败的是需要活库的集成测试，而要验的这批变异体可能一条都不碰库。
+            # 直接 return 2 会让人以为是自己刚写的测试坏了（2026-10-18 实测踩到）。
+            if not _db_reachable(DATABASE_URL):
+                print(
+                    "⚠ PostgreSQL 不可达（"
+                    f"{DATABASE_URL}）—— 基线红的原因是集成测试连不上库，"
+                    "**不是**测试本身坏了。\n"
+                    "  本次只跑标记了 needs_db=False 的变异体；其余如实计为「未验证」。",
+                    flush=True,
+                )
+                skipped_db = [m for m in selected if m.needs_db]
+                runnable = [m for m in selected if not m.needs_db]
+                if not runnable:
+                    print("  本次选中的变异体全部依赖活库，无一条可验。起库后重跑。")
+                    return 2
+                print(
+                    f"  可验 {len(runnable)} 条，因库停而未验证 {len(skipped_db)} 条。\n",
+                    flush=True,
+                )
+            else:
+                print("基线不通过 —— 先让测试全绿再来验守卫。")
+                print(baseline_raw)
+                return 2
+        else:
+            print(f"基线：{PACKAGES} 全部通过\n", flush=True)
+
+    if not _db_reachable(DATABASE_URL):
+        # 上面 return 掉的那一支之外，还有一种情况：选了 --no-baseline，
+        # 或基线恰好绿（库在）。这里统一收口：needs_db=True 的一律不验。
+        runnable = [m for m in selected if not m.needs_db]
+        skipped_db = [m for m in selected if m.needs_db]
+        if skipped_db:
+            print(
+                f"⚠ PostgreSQL 不可达 —— {len(skipped_db)} 条依赖活库的变异体不验"
+                "（它们的结果**未证明**，不是「已通过」）。\n",
+                flush=True,
+            )
+    else:
+        runnable = selected
+        skipped_db = []
 
     proven, unproven = 0, 0
     unproven_list: list[str] = []
-    for i, m in enumerate(selected, 1):
+    for i, m in enumerate(runnable, 1):
         tag = m.ident.split(" ", 1)[0]
-        print(f"[{i}/{len(selected)}] {m.ident}", flush=True)
+        print(f"[{i}/{len(runnable)}] {m.ident}", flush=True)
         print(f"  改坏：{m.rel_path}", flush=True)
         ok, detail = run_mutation(m)
         print(f"  -> {'✅ 抓住' if ok else '❌ 未证明'}：{detail}\n", flush=True)
@@ -1250,13 +1627,19 @@ def main() -> int:
             unproven_list.append(f"{tag} {m.ident}")
 
     print("=" * 78)
-    print(f"结果：{proven}/{len(selected)} 个变异被**指定测试**抓住")
+    print(f"结果：{proven}/{len(runnable)} 个变异被**指定测试**抓住")
     for line in unproven_list:
         print(f"      未证明：{line}")
     if unproven:
         print(f"      {unproven} 个未证明 —— 这些守卫目前是无牙的，别当成已有保护")
+    if skipped_db:
+        # 关键：未验证必须与"已通过"分开计数，且让退出码为非 0。
+        # 把它折进「未证明」是另一种谎 —— 那些守卫在有库时可能是好的。
+        print(f"      未验证：{len(skipped_db)} 条（PostgreSQL 不可达，本次未施加）")
+        for m in skipped_db:
+            print(f"              {m.ident.split(' ', 1)[0]} {m.ident}")
     print("=" * 78, flush=True)
-    return 0 if unproven == 0 else 1
+    return 0 if (unproven == 0 and not skipped_db) else 1
 
 
 if __name__ == "__main__":

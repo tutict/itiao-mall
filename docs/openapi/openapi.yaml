@@ -4,7 +4,7 @@ info:
   title: itiao-mall API
   version: 0.1.0
   description: |
-    商城 API。用户端（App）与商户端（Web）共用本契约。
+    商城与数字资源 API。用户端、商户端和管理员端共用本契约。
 
     **这是前后端唯一的真源。** Go 侧用 oapi-codegen 生成 server 接口，
     TS 侧用 openapi-typescript 生成类型。改接口先改这里，再跑 `bash scripts/gen.sh`，
@@ -32,6 +32,10 @@ tags:
     description: 商户端（入驻、商品、履约）
   - name: admin
     description: 平台运营（审核）
+  - name: modules
+    description: 模块化（模块开关与分域规则，属核心）
+  - name: resources
+    description: 数字资源（商户上传、扫描审核、授权下载）
 
 paths:
   /healthz:
@@ -834,6 +838,495 @@ paths:
         default:
           $ref: '#/components/responses/Problem'
 
+  # ==================== 模块化 ====================
+  #
+  # 这一组端点属于**核心**，不属于任何模块。它们必须在全部模块关闭时依然可达 ——
+  # 否则"模块一关，连开启它的入口都没了"，只能改数据库才能恢复。
+  # modules.corePrefixes 把 /api/v1/modules 列入不可被模块占用的前缀，正是为了这一点。
+
+  /api/v1/modules:
+    get:
+      operationId: listVisibleModules
+      summary: 当前调用方可见的模块
+      description: |
+        返回**按调用方身份解析后**的模块清单：匿名调用方得到全局视图；
+        已登录用户得到叠加了白名单与灰度分桶的个人视图（判定顺序：
+        显式规则 > 全局启用 > 灰度分桶）。
+
+        这是前端决定"渲染哪些入口"的唯一依据，所以它刻意是**公开**端点：
+        未登录浏览商品是既定行为，首页形态不能等登录后才决定；
+        而它泄露的只是"这个部署有哪些功能"，不敏感。
+
+        `features` 是子特性开关的当前值，前端据此隐藏对应 UI，
+        不必自己再判一次。
+
+        模块开关**不是安全边界**：它决定功能存不存在，不决定谁能访问。
+        后者由前缀策略表负责。所以关掉一个模块不会让它的数据变得可读。
+      tags: [modules]
+      responses:
+        '200':
+          description: 可见模块清单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleList'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/admin/modules:
+    get:
+      operationId: listAllModules
+      summary: 全部模块（含未启用）
+      description: |
+        管理视角：返回所有已安装模块，不论当前是否启用。
+        与 `GET /api/v1/modules` 的区别是**不按调用方过滤**，且带上
+        运营需要的字段（config、依赖、启用时间、规则条数）。
+      tags: [admin]
+      responses:
+        '200':
+          description: 模块清单（管理视角）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleAdminList'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/admin/modules/{moduleKey}:
+    put:
+      operationId: updateModule
+      summary: 启用/关闭模块、调灰度、改配置
+      description: |
+        一次请求里 `status` / `rollout_pct` / `config` / `features`
+        都是可选的，只传要改的项。
+
+        两个 409 场景：
+        - **capability 冲突**：同一 capability 下已有另一个模块处于启用态
+          （"切换"语义，由数据库部分唯一索引保证，并发下也只有一个能成功）。
+        - **依赖冲突**：要启用的模块其依赖未启用，或要禁用的模块正被别模块依赖。
+
+        灰度与全量是两个互不干扰的旋钮：`status=ENABLED` 即全量可见，
+        此时 `rollout_pct` 被忽略；要灰度就保持 `DISABLED` 并设 `rollout_pct`。
+        这个次序让运营不必理解"已启用但只有一半人可见"这种中间态。
+      tags: [admin]
+      parameters:
+        - $ref: '#/components/parameters/ModuleKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateModuleRequest'
+      responses:
+        '200':
+          description: 更新后的模块
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleDetail'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/admin/modules/{moduleKey}/rules:
+    get:
+      operationId: listModuleRules
+      summary: 模块的分域规则列表
+      description: |
+        白名单/黑名单：对指定用户或指定商户，这个模块强制开或强制关。
+        与 `rollout_pct` 是两套独立机制 —— 百分比无差别放量，规则精确指定。
+      tags: [admin]
+      parameters:
+        - $ref: '#/components/parameters/ModuleKey'
+      responses:
+        '200':
+          description: 规则列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleRuleList'
+        default:
+          $ref: '#/components/responses/Problem'
+    put:
+      operationId: replaceModuleRules
+      summary: 整体替换模块的分域规则
+      description: |
+        整体替换而不是逐条增删：diff 会出现"删了又插回同一条"的中间态，
+        而那个中间态在并发下会被另一个请求读到，表现为规则时有时无。
+
+        传空数组即清空该模块的全部规则。scope 只接受 `user` / `merchant` ——
+        一个 token 只有一个角色，所以不存在两条规则同时适用的情况，
+        判定不需要优先级。
+      tags: [admin]
+      parameters:
+        - $ref: '#/components/parameters/ModuleKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReplaceModuleRulesRequest'
+      responses:
+        '200':
+          description: 替换后的规则列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ModuleRuleList'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  # ==================== 数字资源模块 ====================
+
+  /api/v1/resources:
+    get:
+      operationId: listResources
+      summary: 浏览已发布资源
+      tags: [resources]
+      security: []
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 100 }
+        - name: category
+          in: query
+          schema: { type: string, maxLength: 80 }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 资源目录
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResourcePage' }
+        default: { $ref: '#/components/responses/Problem' }
+    post:
+      operationId: createResource
+      summary: 创建数字资源草稿
+      tags: [resources]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateResourceRequest' }
+      responses:
+        '201':
+          description: 新建的资源草稿
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResource' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/mine:
+    get:
+      operationId: listMyResources
+      summary: 商户自己的资源
+      tags: [resources]
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ResourceStatus' }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 商户资源列表
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResourcePage' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/entitlements:
+    get:
+      operationId: listMyResourceEntitlements
+      summary: 我的资源下载权益
+      tags: [resources]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 下载权益与历史
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResourceEntitlementPage' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/review-queue:
+    get:
+      operationId: listResourcesForReview
+      summary: 平台资源审核队列
+      tags: [resources]
+      parameters:
+        - name: status
+          in: query
+          schema: { $ref: '#/components/schemas/ResourceStatus' }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 待审及历史资源
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResourcePage' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/{resourceId}:
+    get:
+      operationId: getResource
+      summary: 查看已发布资源详情
+      tags: [resources]
+      security: []
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 资源详情
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResourceDetail' }
+        default: { $ref: '#/components/responses/Problem' }
+    put:
+      operationId: updateResource
+      summary: 更新资源草稿元数据
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateResourceRequest' }
+      responses:
+        '200':
+          description: 更新后的资源
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResource' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/{resourceId}/upload:
+    post:
+      operationId: uploadResourceFile
+      summary: 流式上传资源包
+      description: |
+        multipart/form-data 流式写入私有隔离区。服务端按配置上限读取，计算 SHA-256，
+        创建异步扫描任务。文件不会被解压或执行。
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        '202':
+          description: 已进入异步扫描
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResource' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/{resourceId}/submit:
+    post:
+      operationId: submitResource
+      summary: 提交扫描通过的资源审核
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 已提交平台审核
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResource' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/{resourceId}/withdraw:
+    post:
+      operationId: withdrawResource
+      summary: 撤回待审核资源
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 已撤回资源
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResource' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/{resourceId}/off-shelf:
+    post:
+      operationId: offShelfResource
+      summary: 商户下架资源
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 资源已下架
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResource' }
+        default: { $ref: '#/components/responses/Problem' }
+  /api/v1/resources/{resourceId}/on-shelf:
+    post:
+      operationId: onShelfResource
+      summary: 重新上架已审核资源
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 资源已上架
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResource' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/{resourceId}/review:
+    post:
+      operationId: reviewResource
+      summary: 管理员审核资源
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewResourceRequest' }
+      responses:
+        '200':
+          description: 审核结果
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ManagedResource' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/{resourceId}/claim:
+    post:
+      operationId: claimFreeResource
+      summary: 幂等领取免费资源
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: 已获得资源权益
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResourceEntitlement' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/{resourceId}/purchase:
+    post:
+      operationId: purchaseResource
+      summary: 为付费资源创建独立订单
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 128 }
+      responses:
+        '201':
+          description: 待支付的数字资源订单
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/{resourceId}/download-ticket:
+    post:
+      operationId: createResourceDownloadTicket
+      summary: 创建短时单次下载票据
+      tags: [resources]
+      parameters:
+        - name: resourceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: 单次下载票据
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ResourceDownloadTicket' }
+        default: { $ref: '#/components/responses/Problem' }
+
+  /api/v1/resources/download:
+    get:
+      operationId: downloadResourceWithTicket
+      summary: 兑换一次性下载票据并流式输出文件
+      tags: [resources]
+      security: []
+      parameters:
+        - name: X-Download-Ticket
+          in: header
+          required: true
+          schema: { type: string, minLength: 40, maxLength: 64 }
+      responses:
+        '200':
+          description: 资源文件
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        default: { $ref: '#/components/responses/Problem' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -871,6 +1364,17 @@ components:
       schema:
         type: string
         format: uuid
+    ModuleKey:
+      name: moduleKey
+      in: path
+      required: true
+      description: |
+        模块 key（如 `community` / `video`）。刻意**不是 uuid**：模块是编译期
+        就确定的一组声明，用稳定的可读 key 才能在 URL、日志、数据库 seed
+        里对人眼友好。安全性不依赖它的不可猜性 —— 模块清单本身就是公开可查的。
+      schema:
+        type: string
+        pattern: '^[a-z][a-z0-9_]*$'
 
   responses:
     Problem:
@@ -881,6 +1385,120 @@ components:
             $ref: '#/components/schemas/Problem'
 
   schemas:
+    ResourceStatus:
+      type: string
+      enum: [DRAFT, SCANNING, SCAN_FAILED, READY_FOR_REVIEW, PENDING_REVIEW, REJECTED, PUBLISHED, OFF_SALE]
+
+    ResourceSummary:
+      type: object
+      required: [id, product_id, sku_id, title, category, price_cents, file_size_bytes, shop_name, original_filename, status]
+      properties:
+        id: { type: string, format: uuid }
+        product_id: { type: string, format: uuid }
+        sku_id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        category: { type: string }
+        cover_url: { type: string }
+        price_cents: { type: integer, format: int64, minimum: 0 }
+        file_size_bytes: { type: integer, format: int64, minimum: 0 }
+        original_filename: { type: string }
+        status: { $ref: '#/components/schemas/ResourceStatus' }
+        shop_name: { type: string }
+        created_at: { type: string, format: date-time }
+
+    ResourceDetail:
+      allOf:
+        - $ref: '#/components/schemas/ResourceSummary'
+
+    ManagedResource:
+      allOf:
+        - $ref: '#/components/schemas/ResourceDetail'
+        - type: object
+          required: [merchant_id, status, scan_status, version]
+          properties:
+            merchant_id: { type: string, format: uuid }
+            status: { $ref: '#/components/schemas/ResourceStatus' }
+            scan_status: { type: string, enum: [PENDING, CLEAN, INFECTED, ERROR] }
+            scan_error: { type: string }
+            reject_reason: { type: string }
+            version: { type: integer, minimum: 1 }
+
+    ResourcePage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ResourceSummary' } }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+
+    ManagedResourcePage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ManagedResource' } }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+
+    ResourceEntitlement:
+      type: object
+      required: [id, resource_id, granted_at, active]
+      properties:
+        id: { type: string, format: uuid }
+        resource_id: { type: string, format: uuid }
+        order_id: { type: string, format: uuid, nullable: true }
+        granted_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time, nullable: true }
+        active: { type: boolean }
+        resource: { $ref: '#/components/schemas/ResourceSummary' }
+
+    ResourceEntitlementPage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ResourceEntitlement' } }
+        total: { type: integer }
+        page: { type: integer }
+        page_size: { type: integer }
+
+    ResourceDownloadTicket:
+      type: object
+      required: [ticket, url, expires_at]
+      properties:
+        ticket: { type: string }
+        url: { type: string }
+        expires_at: { type: string, format: date-time }
+
+    CreateResourceRequest:
+      type: object
+      required: [title, price_cents]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 2000 }
+        category: { type: string, maxLength: 50 }
+        cover_url: { type: string, maxLength: 500 }
+        price_cents: { type: integer, format: int64, minimum: 0 }
+
+    UpdateResourceRequest:
+      type: object
+      required: [title, price_cents]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 2000 }
+        category: { type: string, maxLength: 50 }
+        cover_url: { type: string, maxLength: 500 }
+        price_cents: { type: integer, format: int64, minimum: 0 }
+
+    ReviewResourceRequest:
+      type: object
+      required: [decision, version]
+      properties:
+        decision: { type: string, enum: [PUBLISHED, REJECTED] }
+        version: { type: integer, minimum: 1 }
+        reject_reason: { type: string, maxLength: 1000 }
+
     Health:
       type: object
       required: [status]
@@ -1527,6 +2145,246 @@ components:
           type: string
         status:
           $ref: '#/components/schemas/OrderStatus'
+
+    ModuleStatus:
+      type: string
+      description: |
+        模块级状态。与 `modules.status` 的 CHECK 约束一一对应。
+        - `ENABLED`：全量可见。
+        - `DISABLED`：默认不可见，但可被灰度百分比或白名单放行。
+        - `DEPRECATED`：已停止运营，数据保留；与 `DISABLED` 的行为差异仅在管理界面提示。
+      enum: [ENABLED, DISABLED, DEPRECATED]
+
+    ModuleScope:
+      type: string
+      description: |
+        分域规则的作用对象。刻意**没有** `admin`：平台身份永远全可见，
+        否则"对 10% 用户灰度"会连管理员自己都看不到，这个功能就没法验收。
+      enum: [user, merchant]
+
+    ModuleRuleState:
+      type: string
+      description: 规则是强制放行还是强制拦截。与 `module_rules.state` 的 CHECK 对应。
+      enum: [ENABLED, DISABLED]
+
+    ModuleEntry:
+      type: object
+      description: 前端入口。模块没有面向用户的入口时为 null。
+      required: [route, label, order]
+      properties:
+        route:
+          type: string
+          description: 路由路径，如 `/community`
+        label:
+          type: string
+          description: 入口显示名
+        icon:
+          type: string
+        order:
+          type: integer
+          description: 排序，小者在前
+
+    ModuleFeatureState:
+      type: object
+      description: 一个子特性开关的当前值。
+      required: [key, enabled]
+      properties:
+        key:
+          type: string
+        enabled:
+          type: boolean
+
+    ModuleSummary:
+      type: object
+      description: 面向调用方的模块视图（`GET /api/v1/modules`）。
+      required: [key, capability, name, version, status, features]
+      properties:
+        key:
+          type: string
+        capability:
+          type: string
+          description: 能力标识。同一 capability 同时只能有一个模块处于启用态。
+        name:
+          type: string
+        version:
+          type: string
+        status:
+          $ref: '#/components/schemas/ModuleStatus'
+        rollout_pct:
+          type: integer
+          description: 灰度百分比。仅当 status 非 ENABLED 时参与判定。
+        features:
+          type: object
+          description: 子特性开关的当前值，键为 feature key。
+          additionalProperties:
+            type: boolean
+        entry:
+          $ref: '#/components/schemas/ModuleEntry'
+
+    ModuleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModuleSummary'
+
+    ModuleFeatureDetail:
+      type: object
+      required: [key, name, enabled]
+      properties:
+        key:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        enabled:
+          type: boolean
+
+    ModuleDetail:
+      type: object
+      description: 管理视角的单个模块（`PUT` 的响应）。
+      required: [key, capability, name, version, status, rollout_pct, features, rule_count]
+      properties:
+        key:
+          type: string
+        capability:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        version:
+          type: string
+        status:
+          $ref: '#/components/schemas/ModuleStatus'
+        rollout_pct:
+          type: integer
+        config:
+          type: object
+          description: 模块自定义配置，核心不解释其内容。
+          additionalProperties: true
+        depends_on:
+          type: array
+          items:
+            type: string
+        features:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModuleFeatureDetail'
+        rule_count:
+          type: integer
+          description: 分域规则条数。运营据此判断是否该改用灰度百分比。
+        installed_at:
+          type: string
+          format: date-time
+        enabled_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: 最近一次被启用的时刻。关闭时不清空，便于复盘。
+        updated_at:
+          type: string
+          format: date-time
+
+    ModuleAdminList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModuleDetail'
+
+    UpdateModuleRequest:
+      type: object
+      description: |
+        全部字段可选，只传要改的项。
+        `status` 与 `rollout_pct` 同时传时以 `status` 为准（全量启用会忽略灰度）。
+      properties:
+        status:
+          $ref: '#/components/schemas/ModuleStatus'
+        rollout_pct:
+          type: integer
+          minimum: 0
+          maximum: 100
+        config:
+          type: object
+          description: 由模块自己的 ValidateConfig 校验，核心只存储。
+          additionalProperties: true
+        features:
+          type: array
+          description: 要修改的子特性。未列出的保持不变。
+          items:
+            type: object
+            required: [key, enabled]
+            properties:
+              key:
+                type: string
+              enabled:
+                type: boolean
+
+    ModuleRuleInput:
+      type: object
+      required: [scope, subject, state]
+      properties:
+        scope:
+          $ref: '#/components/schemas/ModuleScope'
+        subject:
+          type: string
+          description: |
+            作用对象 ID。`scope=user` 时是用户 ID；`scope=merchant` 时是
+            商户的用户 ID（商户在 users 表里，role=merchant）。
+        state:
+          $ref: '#/components/schemas/ModuleRuleState'
+        note:
+          type: string
+          description: 备注。批量导入几百条规则时，这是事后唯一能追溯"为什么"的地方。
+
+    ReplaceModuleRulesRequest:
+      type: object
+      required: [rules]
+      properties:
+        rules:
+          type: array
+          description: 整体替换后的完整规则集。空数组表示清空。
+          items:
+            $ref: '#/components/schemas/ModuleRuleInput'
+
+    ModuleRule:
+      type: object
+      required: [id, module_key, scope, subject, state, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+        module_key:
+          type: string
+        scope:
+          $ref: '#/components/schemas/ModuleScope'
+        subject:
+          type: string
+        state:
+          $ref: '#/components/schemas/ModuleRuleState'
+        note:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ModuleRuleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ModuleRule'
 
 security:
   - bearerAuth: []

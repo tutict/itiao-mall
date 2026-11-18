@@ -49,7 +49,7 @@ func CORS(cfg CORSConfig) func(http.Handler) http.Handler {
 				// （带凭证的通配符是非法的，而且通配符会让将来加 Cookie 会话时踩坑）。
 				h.Set("Access-Control-Allow-Origin", origin)
 				h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key")
+				h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Idempotency-Key, X-Download-Ticket")
 				h.Set("Access-Control-Max-Age", "600")
 				// 刻意不设 Access-Control-Allow-Credentials：
 				// 本项目用 Bearer token，不用 Cookie，不需要它。

@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -113,6 +114,227 @@ func seedStockFixture(t *testing.T, pool *pgxpool.Pool, stock int32) (skuID, use
 	})
 
 	return skuID, userID
+}
+
+func seedDigitalResourceFixture(t *testing.T, pool *pgxpool.Pool, merchantID, userID string, stock int32) (skuID, resourceID string) {
+	t.Helper()
+	ctx := context.Background()
+	productID := uuid.NewString()
+	skuID = uuid.NewString()
+	resourceID = uuid.NewString()
+	if _, err := pool.Exec(ctx, `INSERT INTO products (id, merchant_id, title, status, delivery_type)
+		VALUES ($1, $2, '数字资源守卫', 'ON_SALE', 'DIGITAL')`, productID, merchantID); err != nil {
+		t.Fatalf("准备数字资源商品失败: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO skus (id, product_id, name, price_cents, stock)
+		VALUES ($1, $2, '下载包', 100, $3)`, skuID, productID, stock); err != nil {
+		t.Fatalf("准备数字资源 SKU 失败: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO resources_items
+		(id, merchant_id, product_id, sku_id, status, object_key, original_filename,
+		 content_type, file_size_bytes, sha256, scan_status)
+		VALUES ($1, $2, $3, $4, 'PUBLISHED', 'test-object', 'package.zip',
+		 'application/zip', 4, repeat('a', 64), 'CLEAN')`,
+		resourceID, merchantID, productID, skuID); err != nil {
+		t.Fatalf("准备已发布数字资源失败: %v", err)
+	}
+	return skuID, resourceID
+}
+
+func TestCreateOrder_DigitalResourceDoesNotReservePhysicalStock(t *testing.T) {
+	svc, pool := newTestService(t)
+	merchantID := uuid.NewString()
+	userID := uuid.NewString()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO users (id, role, phone, password_hash, nickname)
+		VALUES ($1, 'merchant', $2, 'x', '数字资源商户')`, merchantID, "138"+merchantID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO users (id, role, wechat_openid, nickname)
+		VALUES ($1, 'user', $2, '数字资源用户')`, userID, "digital_openid_"+userID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	skuID, _ := seedDigitalResourceFixture(t, pool, merchantID, userID, 0)
+	view, err := svc.CreateOrder(context.Background(), userID, uuid.NewString(), []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("库存为 0 的已发布数字资源仍应可下单：%v", err)
+	}
+	var stock int32
+	if err := pool.QueryRow(context.Background(), `SELECT stock FROM skus WHERE id=$1`, skuID).Scan(&stock); err != nil {
+		t.Fatal(err)
+	}
+	if stock != 0 {
+		t.Fatalf("数字资源下单改动了库存：%d", stock)
+	}
+	if view.Order.TotalCents != 100 {
+		t.Fatalf("订单金额 = %d，want 100", view.Order.TotalCents)
+	}
+}
+
+func TestCreateOrder_RejectsMixedPhysicalAndDigitalLines(t *testing.T) {
+	svc, pool := newTestService(t)
+	physicalSKU, userID := seedStockFixture(t, pool, 10)
+	var merchantID string
+	if err := pool.QueryRow(context.Background(), `SELECT merchant_id FROM skus s JOIN products p ON p.id=s.product_id WHERE s.id=$1`, physicalSKU).Scan(&merchantID); err != nil {
+		t.Fatal(err)
+	}
+	digitalSKU, _ := seedDigitalResourceFixture(t, pool, merchantID, userID, 0)
+	_, err := svc.CreateOrder(context.Background(), userID, uuid.NewString(), []service.OrderLineInput{
+		{SkuID: physicalSKU, Qty: 1}, {SkuID: digitalSKU, Qty: 1},
+	})
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("混合实物/数字订单错误 = %v, want ErrConflict", err)
+	}
+	var stock int32
+	if err := pool.QueryRow(context.Background(), `SELECT stock FROM skus WHERE id=$1`, physicalSKU).Scan(&stock); err != nil {
+		t.Fatal(err)
+	}
+	if stock != 10 {
+		t.Fatalf("混合订单失败后实物库存变化：%d", stock)
+	}
+}
+
+func TestDigitalResourcePurchaseGrantAndRefundRevocation(t *testing.T) {
+	svc, pool := newTestService(t)
+	merchantID, userID := uuid.NewString(), uuid.NewString()
+	ctx := context.Background()
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, role, phone, password_hash, nickname)
+		VALUES ($1, 'merchant', $2, 'x', '下载资源店铺')`, merchantID, "136"+merchantID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO merchant_profiles (user_id, shop_name, status)
+		VALUES ($1, '下载资源店铺', 'APPROVED')`, merchantID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO users (id, role, wechat_openid, nickname)
+		VALUES ($1, 'user', $2, '购买用户')`, userID, "entitlement_openid_"+userID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	_, resourceID := seedDigitalResourceFixture(t, pool, merchantID, userID, 0)
+
+	order, err := svc.CreateResourceOrder(ctx, userID, resourceID, uuid.NewString())
+	if err != nil {
+		t.Fatalf("创建单资源订单失败: %v", err)
+	}
+	if _, _, err := svc.CreateResourceDownloadTicket(ctx, userID, resourceID); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("未支付订单不应授予下载票据，实际错误=%v", err)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE merchant_profiles SET status='SUSPENDED' WHERE user_id=$1`, merchantID); err != nil {
+		t.Fatal(err)
+	}
+	body := []byte(fmt.Sprintf(`{"order_no":%q,"amount_cents":%d}`, order.Order.OrderNo, order.Order.TotalCents))
+	if _, err := svc.HandleNotify(ctx, body, nil); err != nil {
+		t.Fatalf("处理数字资源支付回调失败: %v", err)
+	}
+	var grants int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resources_entitlements WHERE resource_id=$1 AND user_id=$2 AND order_id=$3 AND revoked_at IS NULL`, resourceID, userID, order.Order.ID).Scan(&grants); err != nil {
+		t.Fatal(err)
+	}
+	if grants != 1 {
+		t.Fatalf("商户暂停期间已支付订单的下载权益数=%d, want 1", grants)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE merchant_profiles SET status='APPROVED' WHERE user_id=$1`, merchantID); err != nil {
+		t.Fatal(err)
+	}
+	ticket, _, err := svc.CreateResourceDownloadTicket(ctx, userID, resourceID)
+	if err != nil {
+		t.Fatalf("已支付用户应可签发下载票据: %v", err)
+	}
+	pendingTicket, _, err := svc.CreateResourceDownloadTicket(ctx, userID, resourceID)
+	if err != nil {
+		t.Fatalf("应可签发第二张待兑换票据: %v", err)
+	}
+	file, err := svc.ConsumeResourceDownloadTicket(ctx, ticket)
+	if err != nil || file.OriginalFilename != "package.zip" {
+		t.Fatalf("兑换下载票据=(%+v,%v)", file, err)
+	}
+	var deniedBefore int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resources_download_audit
+		WHERE resource_id=$1 AND user_id=$2 AND action='DOWNLOAD' AND outcome='DENIED'`, resourceID, userID).Scan(&deniedBefore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.ConsumeResourceDownloadTicket(ctx, ticket); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("一次性票据重复兑换错误=%v, want ErrNotFound", err)
+	}
+	var deniedAfterReplay int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resources_download_audit
+		WHERE resource_id=$1 AND user_id=$2 AND action='DOWNLOAD' AND outcome='DENIED'`, resourceID, userID).Scan(&deniedAfterReplay); err != nil {
+		t.Fatal(err)
+	}
+	if deniedAfterReplay != deniedBefore+1 {
+		t.Fatalf("已签发票据重放拒绝审计数=%d, want %d", deniedAfterReplay, deniedBefore+1)
+	}
+	if _, err := svc.ConsumeResourceDownloadTicket(ctx, ticket); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("票据再次重放错误=%v, want ErrNotFound", err)
+	}
+	unknownTicket := uuid.NewString()[:20] + uuid.NewString()[:20]
+	if _, err := svc.ConsumeResourceDownloadTicket(ctx, unknownTicket); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("随机有效长度的未知票据错误=%v, want ErrNotFound", err)
+	}
+	unknownHash := sha256.Sum256([]byte(unknownTicket))
+	var unknownTicketAuditCount int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resources_download_audit WHERE ticket_hash=$1`, unknownHash[:]).Scan(&unknownTicketAuditCount); err != nil {
+		t.Fatal(err)
+	}
+	if unknownTicketAuditCount != 0 {
+		t.Fatalf("未知票据仍写入了拒绝审计：count=%d", unknownTicketAuditCount)
+	}
+	if _, err := svc.ConsumeResourceDownloadTicket(ctx, "bad-ticket"); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("格式错误票据错误=%v, want ErrNotFound", err)
+	}
+	malformedHash := sha256.Sum256([]byte("bad-ticket"))
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resources_download_audit WHERE ticket_hash=$1`, malformedHash[:]).Scan(&unknownTicketAuditCount); err != nil {
+		t.Fatal(err)
+	}
+	if unknownTicketAuditCount != 0 {
+		t.Fatalf("格式错误票据仍写入了拒绝审计：count=%d", unknownTicketAuditCount)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE orders SET status='REFUNDED' WHERE id=$1`, order.Order.ID); err != nil {
+		t.Fatal(err)
+	}
+	var revoked int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resources_entitlements WHERE order_id=$1 AND revoked_at IS NOT NULL`, order.Order.ID).Scan(&revoked); err != nil {
+		t.Fatal(err)
+	}
+	if revoked != 1 {
+		t.Fatalf("退款后撤销权益数=%d, want 1", revoked)
+	}
+	if _, _, err := svc.CreateResourceDownloadTicket(ctx, userID, resourceID); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("退款后仍可新签发下载票据：%v", err)
+	}
+	if _, err := svc.ConsumeResourceDownloadTicket(ctx, pendingTicket); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("退款前签发但尚未兑换的票据未被撤权：%v", err)
+	}
+	if _, err := svc.ConsumeResourceDownloadTicket(ctx, pendingTicket); !errors.Is(err, domain.ErrNotFound) {
+		t.Fatalf("已撤权票据重复兑换错误=%v, want ErrNotFound", err)
+	}
+	ticketHash := sha256.Sum256([]byte(pendingTicket))
+	var deniedTicketAudits int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM resources_download_audit
+		WHERE ticket_hash=$1 AND action='DOWNLOAD' AND outcome='DENIED'`, ticketHash[:]).Scan(&deniedTicketAudits); err != nil {
+		t.Fatal(err)
+	}
+	if deniedTicketAudits != 1 {
+		t.Fatalf("已签发票据的重复拒绝审计数=%d, want 1", deniedTicketAudits)
+	}
+}
+
+func TestPutCartItem_RejectsDigitalResource(t *testing.T) {
+	svc, pool := newTestService(t)
+	merchantID := uuid.NewString()
+	userID := uuid.NewString()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO users (id, role, phone, password_hash, nickname)
+		VALUES ($1, 'merchant', $2, 'x', '资源商户')`, merchantID, "137"+merchantID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(context.Background(), `INSERT INTO users (id, role, wechat_openid, nickname)
+		VALUES ($1, 'user', $2, '资源用户')`, userID, "cart_digital_openid_"+userID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	skuID, _ := seedDigitalResourceFixture(t, pool, merchantID, userID, 0)
+	err := svc.PutCartItem(context.Background(), userID, skuID, 1)
+	if !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("数字资源加入实物购物车错误 = %v, want ErrConflict", err)
+	}
 }
 
 func currentStock(t *testing.T, pool *pgxpool.Pool, skuID string) int32 {

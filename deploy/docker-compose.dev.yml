@@ -41,5 +41,22 @@ services:
       timeout: 3s
       retries: 30
 
+  clamav:
+    image: clamav/clamav:1.5
+    container_name: itiao-clamav
+    ports:
+      # clamd's TCP protocol is unencrypted and has no authentication. Keep it loopback-only.
+      - "127.0.0.1:3310:3310"
+    volumes:
+      - clamavdata:/var/lib/clamav
+      - ./clamd.conf:/etc/clamav/clamd.conf:ro
+    healthcheck:
+      test: ["CMD", "clamdscan", "--ping=3", "--wait"]
+      interval: 10s
+      timeout: 35s
+      retries: 30
+      start_period: 5m
+
 volumes:
   pgdata:
+  clamavdata:

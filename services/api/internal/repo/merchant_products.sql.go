@@ -15,6 +15,7 @@ const countMerchantProducts = `-- name: CountMerchantProducts :one
 SELECT COUNT(*)::bigint
 FROM products p
 WHERE p.merchant_id = $1::uuid
+  AND p.delivery_type = 'PHYSICAL'
   AND ($2::text IS NULL OR p.status = $2::text)
 `
 
@@ -34,6 +35,7 @@ const countProductsForReview = `-- name: CountProductsForReview :one
 SELECT COUNT(*)::bigint
 FROM products p
 WHERE ($1::text IS NULL OR p.status = $1::text)
+  AND p.delivery_type = 'PHYSICAL'
 `
 
 func (q *Queries) CountProductsForReview(ctx context.Context, status *string) (int64, error) {
@@ -45,16 +47,17 @@ func (q *Queries) CountProductsForReview(ctx context.Context, status *string) (i
 
 const createProduct = `-- name: CreateProduct :one
 
-INSERT INTO products (merchant_id, title, description, category, cover_url, status)
+INSERT INTO products (merchant_id, title, description, category, cover_url, status, delivery_type)
 VALUES (
     $1::uuid,
     $2,
     $3,
     $4,
     $5,
-    'DRAFT'
+    'DRAFT',
+    'PHYSICAL'
 )
-RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at
+RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type
 `
 
 type CreateProductParams struct {
@@ -89,6 +92,7 @@ func (q *Queries) CreateProduct(ctx context.Context, arg CreateProductParams) (P
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
@@ -135,8 +139,9 @@ const deleteMerchantProduct = `-- name: DeleteMerchantProduct :one
 DELETE FROM products
 WHERE id = $1::uuid
   AND merchant_id = $2::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status IN ('DRAFT', 'REJECTED')
-RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at
+RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type
 `
 
 type DeleteMerchantProductParams struct {
@@ -167,6 +172,7 @@ func (q *Queries) DeleteMerchantProduct(ctx context.Context, arg DeleteMerchantP
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
@@ -184,9 +190,10 @@ func (q *Queries) DeleteSkusByProduct(ctx context.Context, productID string) err
 }
 
 const getMerchantProduct = `-- name: GetMerchantProduct :one
-SELECT id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at FROM products
+SELECT id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type FROM products
 WHERE id = $1::uuid
   AND merchant_id = $2::uuid
+  AND delivery_type = 'PHYSICAL'
 `
 
 type GetMerchantProductParams struct {
@@ -217,12 +224,13 @@ func (q *Queries) GetMerchantProduct(ctx context.Context, arg GetMerchantProduct
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
 
 const getProductForReview = `-- name: GetProductForReview :one
-SELECT id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at FROM products WHERE id = $1::uuid
+SELECT id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type FROM products WHERE id = $1::uuid AND delivery_type = 'PHYSICAL'
 `
 
 // 平台看任意商品（不受 merchant_id 限制 —— 平台身份与商户身份刻意不重叠，
@@ -244,6 +252,7 @@ func (q *Queries) GetProductForReview(ctx context.Context, id string) (Product, 
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
@@ -269,6 +278,7 @@ SELECT
 FROM products p
 LEFT JOIN skus s ON s.product_id = p.id
 WHERE p.merchant_id = $1::uuid
+  AND p.delivery_type = 'PHYSICAL'
   AND ($2::text IS NULL OR p.status = $2::text)
 GROUP BY p.id
 ORDER BY p.updated_at DESC, p.id
@@ -375,6 +385,7 @@ FROM products p
 JOIN merchant_profiles mp ON mp.user_id = p.merchant_id
 LEFT JOIN skus s ON s.product_id = p.id
 WHERE ($1::text IS NULL OR p.status = $1::text)
+  AND p.delivery_type = 'PHYSICAL'
 GROUP BY p.id, mp.shop_name
 ORDER BY COALESCE(p.submitted_at, p.updated_at) DESC, p.id DESC
 LIMIT $3::int OFFSET $2::int
@@ -459,8 +470,9 @@ SET status     = 'OFF_SALE',
     updated_at = now()
 WHERE id = $1::uuid
   AND merchant_id = $2::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status = 'ON_SALE'
-RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at
+RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type
 `
 
 type OffShelfProductParams struct {
@@ -486,6 +498,7 @@ func (q *Queries) OffShelfProduct(ctx context.Context, arg OffShelfProductParams
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
@@ -496,8 +509,9 @@ SET status     = 'ON_SALE',
     updated_at = now()
 WHERE id = $1::uuid
   AND merchant_id = $2::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status = 'OFF_SALE'
-RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at
+RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type
 `
 
 type OnShelfProductParams struct {
@@ -527,6 +541,7 @@ func (q *Queries) OnShelfProduct(ctx context.Context, arg OnShelfProductParams) 
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
@@ -548,13 +563,14 @@ SET status = $1::text,
     END,
     updated_at = now()
 WHERE id = $4::uuid
+  AND delivery_type = 'PHYSICAL'
   AND (
         -- 通过 / 驳回：只有待审的能被裁决
         ($1::text IN ('ON_SALE', 'REJECTED') AND status = 'PENDING_REVIEW')
         -- 强制下架：在售与已下架的都能被强制下架（前者是"立即停止销售"）
      OR ($1::text = 'OFF_SALE' AND status IN ('ON_SALE', 'OFF_SALE'))
       )
-RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at
+RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type
 `
 
 type ReviewProductParams struct {
@@ -601,6 +617,7 @@ func (q *Queries) ReviewProduct(ctx context.Context, arg ReviewProductParams) (P
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
@@ -612,8 +629,9 @@ SET status       = 'PENDING_REVIEW',
     updated_at   = now()
 WHERE id = $1::uuid
   AND merchant_id = $2::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status = 'DRAFT'
-RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at
+RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type
 `
 
 type SubmitProductForReviewParams struct {
@@ -643,6 +661,7 @@ func (q *Queries) SubmitProductForReview(ctx context.Context, arg SubmitProductF
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
@@ -667,11 +686,12 @@ SET title       = $1,
     updated_at    = now()
 WHERE id = $5::uuid
   AND merchant_id = $6::uuid
+  AND delivery_type = 'PHYSICAL'
   -- ★ 只有草稿与被驳回的可编辑。ON_SALE 走到这里会变成"下架并回到草稿"，
   -- 由上面的 CASE 决定最终状态；PENDING_REVIEW 也被这条挡住，
   -- 因为它既不该被改也不该被静默撤回（撤回是显式动作，见 WithdrawProduct）。
   AND status IN ('DRAFT', 'REJECTED')
-RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at
+RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type
 `
 
 type UpdateMerchantProductParams struct {
@@ -725,6 +745,7 @@ func (q *Queries) UpdateMerchantProduct(ctx context.Context, arg UpdateMerchantP
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
@@ -736,8 +757,9 @@ SET status       = 'DRAFT',
     updated_at   = now()
 WHERE id = $1::uuid
   AND merchant_id = $2::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status = 'PENDING_REVIEW'
-RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at
+RETURNING id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type
 `
 
 type WithdrawProductParams struct {
@@ -764,6 +786,7 @@ func (q *Queries) WithdrawProduct(ctx context.Context, arg WithdrawProductParams
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }

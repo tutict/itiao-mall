@@ -593,10 +593,479 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前调用方可见的模块
+         * @description 返回**按调用方身份解析后**的模块清单：匿名调用方得到全局视图；
+         *     已登录用户得到叠加了白名单与灰度分桶的个人视图（判定顺序：
+         *     显式规则 > 全局启用 > 灰度分桶）。
+         *
+         *     这是前端决定"渲染哪些入口"的唯一依据，所以它刻意是**公开**端点：
+         *     未登录浏览商品是既定行为，首页形态不能等登录后才决定；
+         *     而它泄露的只是"这个部署有哪些功能"，不敏感。
+         *
+         *     `features` 是子特性开关的当前值，前端据此隐藏对应 UI，
+         *     不必自己再判一次。
+         *
+         *     模块开关**不是安全边界**：它决定功能存不存在，不决定谁能访问。
+         *     后者由前缀策略表负责。所以关掉一个模块不会让它的数据变得可读。
+         */
+        get: operations["listVisibleModules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/modules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 全部模块（含未启用）
+         * @description 管理视角：返回所有已安装模块，不论当前是否启用。
+         *     与 `GET /api/v1/modules` 的区别是**不按调用方过滤**，且带上
+         *     运营需要的字段（config、依赖、启用时间、规则条数）。
+         */
+        get: operations["listAllModules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/modules/{moduleKey}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 启用/关闭模块、调灰度、改配置
+         * @description 一次请求里 `status` / `rollout_pct` / `config` / `features`
+         *     都是可选的，只传要改的项。
+         *
+         *     两个 409 场景：
+         *     - **capability 冲突**：同一 capability 下已有另一个模块处于启用态
+         *       （"切换"语义，由数据库部分唯一索引保证，并发下也只有一个能成功）。
+         *     - **依赖冲突**：要启用的模块其依赖未启用，或要禁用的模块正被别模块依赖。
+         *
+         *     灰度与全量是两个互不干扰的旋钮：`status=ENABLED` 即全量可见，
+         *     此时 `rollout_pct` 被忽略；要灰度就保持 `DISABLED` 并设 `rollout_pct`。
+         *     这个次序让运营不必理解"已启用但只有一半人可见"这种中间态。
+         */
+        put: operations["updateModule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/modules/{moduleKey}/rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 模块的分域规则列表
+         * @description 白名单/黑名单：对指定用户或指定商户，这个模块强制开或强制关。
+         *     与 `rollout_pct` 是两套独立机制 —— 百分比无差别放量，规则精确指定。
+         */
+        get: operations["listModuleRules"];
+        /**
+         * 整体替换模块的分域规则
+         * @description 整体替换而不是逐条增删：diff 会出现"删了又插回同一条"的中间态，
+         *     而那个中间态在并发下会被另一个请求读到，表现为规则时有时无。
+         *
+         *     传空数组即清空该模块的全部规则。scope 只接受 `user` / `merchant` ——
+         *     一个 token 只有一个角色，所以不存在两条规则同时适用的情况，
+         *     判定不需要优先级。
+         */
+        put: operations["replaceModuleRules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 浏览已发布资源 */
+        get: operations["listResources"];
+        put?: never;
+        /** 创建数字资源草稿 */
+        post: operations["createResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/mine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 商户自己的资源 */
+        get: operations["listMyResources"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/entitlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 我的资源下载权益 */
+        get: operations["listMyResourceEntitlements"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/review-queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 平台资源审核队列 */
+        get: operations["listResourcesForReview"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 查看已发布资源详情 */
+        get: operations["getResource"];
+        /** 更新资源草稿元数据 */
+        put: operations["updateResource"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 流式上传资源包
+         * @description multipart/form-data 流式写入私有隔离区。服务端按配置上限读取，计算 SHA-256，
+         *     创建异步扫描任务。文件不会被解压或执行。
+         */
+        post: operations["uploadResourceFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/submit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 提交扫描通过的资源审核 */
+        post: operations["submitResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/withdraw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 撤回待审核资源 */
+        post: operations["withdrawResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/off-shelf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 商户下架资源 */
+        post: operations["offShelfResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/on-shelf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重新上架已审核资源 */
+        post: operations["onShelfResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 管理员审核资源 */
+        post: operations["reviewResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/claim": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 幂等领取免费资源 */
+        post: operations["claimFreeResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/purchase": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 为付费资源创建独立订单 */
+        post: operations["purchaseResource"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/{resourceId}/download-ticket": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 创建短时单次下载票据 */
+        post: operations["createResourceDownloadTicket"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/resources/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 兑换一次性下载票据并流式输出文件 */
+        get: operations["downloadResourceWithTicket"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        ResourceStatus: "DRAFT" | "SCANNING" | "SCAN_FAILED" | "READY_FOR_REVIEW" | "PENDING_REVIEW" | "REJECTED" | "PUBLISHED" | "OFF_SALE";
+        ResourceSummary: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            product_id: string;
+            /** Format: uuid */
+            sku_id: string;
+            title: string;
+            description?: string;
+            category: string;
+            cover_url?: string;
+            /** Format: int64 */
+            price_cents: number;
+            /** Format: int64 */
+            file_size_bytes: number;
+            original_filename: string;
+            status: components["schemas"]["ResourceStatus"];
+            shop_name: string;
+            /** Format: date-time */
+            created_at?: string;
+        };
+        ResourceDetail: components["schemas"]["ResourceSummary"];
+        ManagedResource: components["schemas"]["ResourceDetail"] & {
+            /** Format: uuid */
+            merchant_id: string;
+            status: components["schemas"]["ResourceStatus"];
+            /** @enum {string} */
+            scan_status: "PENDING" | "CLEAN" | "INFECTED" | "ERROR";
+            scan_error?: string;
+            reject_reason?: string;
+            version: number;
+        };
+        ResourcePage: {
+            items: components["schemas"]["ResourceSummary"][];
+            total: number;
+            page: number;
+            page_size: number;
+        };
+        ManagedResourcePage: {
+            items: components["schemas"]["ManagedResource"][];
+            total: number;
+            page: number;
+            page_size: number;
+        };
+        ResourceEntitlement: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            resource_id: string;
+            /** Format: uuid */
+            order_id?: string | null;
+            /** Format: date-time */
+            granted_at: string;
+            /** Format: date-time */
+            revoked_at?: string | null;
+            active: boolean;
+            resource?: components["schemas"]["ResourceSummary"];
+        };
+        ResourceEntitlementPage: {
+            items: components["schemas"]["ResourceEntitlement"][];
+            total: number;
+            page: number;
+            page_size: number;
+        };
+        ResourceDownloadTicket: {
+            ticket: string;
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        CreateResourceRequest: {
+            title: string;
+            description?: string;
+            category?: string;
+            cover_url?: string;
+            /** Format: int64 */
+            price_cents: number;
+        };
+        UpdateResourceRequest: {
+            title: string;
+            description?: string;
+            category?: string;
+            cover_url?: string;
+            /** Format: int64 */
+            price_cents: number;
+        };
+        ReviewResourceRequest: {
+            /** @enum {string} */
+            decision: "PUBLISHED" | "REJECTED";
+            version: number;
+            reject_reason?: string;
+        };
         Health: {
             /** @example ok */
             status: string;
@@ -921,6 +1390,143 @@ export interface components {
             order_no: string;
             status: components["schemas"]["OrderStatus"];
         };
+        /**
+         * @description 模块级状态。与 `modules.status` 的 CHECK 约束一一对应。
+         *     - `ENABLED`：全量可见。
+         *     - `DISABLED`：默认不可见，但可被灰度百分比或白名单放行。
+         *     - `DEPRECATED`：已停止运营，数据保留；与 `DISABLED` 的行为差异仅在管理界面提示。
+         * @enum {string}
+         */
+        ModuleStatus: "ENABLED" | "DISABLED" | "DEPRECATED";
+        /**
+         * @description 分域规则的作用对象。刻意**没有** `admin`：平台身份永远全可见，
+         *     否则"对 10% 用户灰度"会连管理员自己都看不到，这个功能就没法验收。
+         * @enum {string}
+         */
+        ModuleScope: "user" | "merchant";
+        /**
+         * @description 规则是强制放行还是强制拦截。与 `module_rules.state` 的 CHECK 对应。
+         * @enum {string}
+         */
+        ModuleRuleState: "ENABLED" | "DISABLED";
+        /** @description 前端入口。模块没有面向用户的入口时为 null。 */
+        ModuleEntry: {
+            /** @description 路由路径，如 `/community` */
+            route: string;
+            /** @description 入口显示名 */
+            label: string;
+            icon?: string;
+            /** @description 排序，小者在前 */
+            order: number;
+        };
+        /** @description 一个子特性开关的当前值。 */
+        ModuleFeatureState: {
+            key: string;
+            enabled: boolean;
+        };
+        /** @description 面向调用方的模块视图（`GET /api/v1/modules`）。 */
+        ModuleSummary: {
+            key: string;
+            /** @description 能力标识。同一 capability 同时只能有一个模块处于启用态。 */
+            capability: string;
+            name: string;
+            version: string;
+            status: components["schemas"]["ModuleStatus"];
+            /** @description 灰度百分比。仅当 status 非 ENABLED 时参与判定。 */
+            rollout_pct?: number;
+            /** @description 子特性开关的当前值，键为 feature key。 */
+            features: {
+                [key: string]: boolean;
+            };
+            entry?: components["schemas"]["ModuleEntry"];
+        };
+        ModuleList: {
+            items: components["schemas"]["ModuleSummary"][];
+        };
+        ModuleFeatureDetail: {
+            key: string;
+            name: string;
+            description?: string;
+            enabled: boolean;
+        };
+        /** @description 管理视角的单个模块（`PUT` 的响应）。 */
+        ModuleDetail: {
+            key: string;
+            capability: string;
+            name: string;
+            description?: string;
+            version: string;
+            status: components["schemas"]["ModuleStatus"];
+            rollout_pct: number;
+            /** @description 模块自定义配置，核心不解释其内容。 */
+            config?: {
+                [key: string]: unknown;
+            };
+            depends_on?: string[];
+            features: components["schemas"]["ModuleFeatureDetail"][];
+            /** @description 分域规则条数。运营据此判断是否该改用灰度百分比。 */
+            rule_count: number;
+            /** Format: date-time */
+            installed_at?: string;
+            /**
+             * Format: date-time
+             * @description 最近一次被启用的时刻。关闭时不清空，便于复盘。
+             */
+            enabled_at?: string | null;
+            /** Format: date-time */
+            updated_at?: string;
+        };
+        ModuleAdminList: {
+            items: components["schemas"]["ModuleDetail"][];
+        };
+        /**
+         * @description 全部字段可选，只传要改的项。
+         *     `status` 与 `rollout_pct` 同时传时以 `status` 为准（全量启用会忽略灰度）。
+         */
+        UpdateModuleRequest: {
+            status?: components["schemas"]["ModuleStatus"];
+            rollout_pct?: number;
+            /** @description 由模块自己的 ValidateConfig 校验，核心只存储。 */
+            config?: {
+                [key: string]: unknown;
+            };
+            /** @description 要修改的子特性。未列出的保持不变。 */
+            features?: {
+                key: string;
+                enabled: boolean;
+            }[];
+        };
+        ModuleRuleInput: {
+            scope: components["schemas"]["ModuleScope"];
+            /**
+             * @description 作用对象 ID。`scope=user` 时是用户 ID；`scope=merchant` 时是
+             *     商户的用户 ID（商户在 users 表里，role=merchant）。
+             */
+            subject: string;
+            state: components["schemas"]["ModuleRuleState"];
+            /** @description 备注。批量导入几百条规则时，这是事后唯一能追溯"为什么"的地方。 */
+            note?: string;
+        };
+        ReplaceModuleRulesRequest: {
+            /** @description 整体替换后的完整规则集。空数组表示清空。 */
+            rules: components["schemas"]["ModuleRuleInput"][];
+        };
+        ModuleRule: {
+            /** Format: int64 */
+            id: number;
+            module_key: string;
+            scope: components["schemas"]["ModuleScope"];
+            subject: string;
+            state: components["schemas"]["ModuleRuleState"];
+            note?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ModuleRuleList: {
+            items: components["schemas"]["ModuleRule"][];
+        };
     };
     responses: {
         /** @description 错误响应（RFC7807 风格） */
@@ -939,6 +1545,12 @@ export interface components {
         OrderId: string;
         /** @description 商户的用户 ID（merchant_profiles.user_id） */
         MerchantId: string;
+        /**
+         * @description 模块 key（如 `community` / `video`）。刻意**不是 uuid**：模块是编译期
+         *     就确定的一组声明，用稳定的可读 key 才能在 URL、日志、数据库 seed
+         *     里对人眼友好。安全性不依赖它的不可猜性 —— 模块清单本身就是公开可查的。
+         */
+        ModuleKey: string;
     };
     requestBodies: never;
     headers: never;
@@ -1765,6 +2377,558 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewProduct"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listVisibleModules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 可见模块清单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAllModules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 模块清单（管理视角） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleAdminList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateModule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 模块 key（如 `community` / `video`）。刻意**不是 uuid**：模块是编译期
+                 *     就确定的一组声明，用稳定的可读 key 才能在 URL、日志、数据库 seed
+                 *     里对人眼友好。安全性不依赖它的不可猜性 —— 模块清单本身就是公开可查的。
+                 */
+                moduleKey: components["parameters"]["ModuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateModuleRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的模块 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listModuleRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 模块 key（如 `community` / `video`）。刻意**不是 uuid**：模块是编译期
+                 *     就确定的一组声明，用稳定的可读 key 才能在 URL、日志、数据库 seed
+                 *     里对人眼友好。安全性不依赖它的不可猜性 —— 模块清单本身就是公开可查的。
+                 */
+                moduleKey: components["parameters"]["ModuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 规则列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleRuleList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    replaceModuleRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description 模块 key（如 `community` / `video`）。刻意**不是 uuid**：模块是编译期
+                 *     就确定的一组声明，用稳定的可读 key 才能在 URL、日志、数据库 seed
+                 *     里对人眼友好。安全性不依赖它的不可猜性 —— 模块清单本身就是公开可查的。
+                 */
+                moduleKey: components["parameters"]["ModuleKey"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceModuleRulesRequest"];
+            };
+        };
+        responses: {
+            /** @description 替换后的规则列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModuleRuleList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listResources: {
+        parameters: {
+            query?: {
+                q?: string;
+                category?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 资源目录 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourcePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateResourceRequest"];
+            };
+        };
+        responses: {
+            /** @description 新建的资源草稿 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResource"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listMyResources: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ResourceStatus"];
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 商户资源列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResourcePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listMyResourceEntitlements: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 下载权益与历史 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceEntitlementPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listResourcesForReview: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["ResourceStatus"];
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 待审及历史资源 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResourcePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 资源详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceDetail"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateResourceRequest"];
+            };
+        };
+        responses: {
+            /** @description 更新后的资源 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResource"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    uploadResourceFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description 已进入异步扫描 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResource"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    submitResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已提交平台审核 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResource"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    withdrawResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已撤回资源 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResource"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    offShelfResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 资源已下架 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResource"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    onShelfResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 资源已上架 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResource"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    reviewResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewResourceRequest"];
+            };
+        };
+        responses: {
+            /** @description 审核结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedResource"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    claimFreeResource: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已获得资源权益 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceEntitlement"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    purchaseResource: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 待支付的数字资源订单 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createResourceDownloadTicket: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                resourceId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 单次下载票据 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ResourceDownloadTicket"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    downloadResourceWithTicket: {
+        parameters: {
+            query?: never;
+            header: {
+                "X-Download-Ticket": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 资源文件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
                 };
             };
             default: components["responses"]["Problem"];

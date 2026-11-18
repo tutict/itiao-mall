@@ -67,7 +67,7 @@ MIN_GO_TESTS="${MIN_GO_TESTS:-380}"
 FAILED=()
 STEP=0
 RAN=0
-TOTAL_STEPS=10
+TOTAL_STEPS=11
 QUICK_SKIP_REASON="（--quick 已跳过）"
 
 step() {
@@ -137,11 +137,20 @@ check_fmt() {
 }
 run "gofmt + go vet" check_fmt
 
-# ---- 3. 契约漂移 ----
-step "契约漂移（重跑 codegen 后生成物必须逐字节不变）"
+# ---- 3. 生成物漂移 ----
+step "生成物漂移（重跑 codegen 后生成物必须逐字节不变）"
+#
+# 覆盖三份生成物，来源各不相同：
+#   services/api/internal/httpapi/gen   ← docs/openapi/openapi.yaml（oapi-codegen）
+#   packages/api-contract/src/schema.d.ts ← 同一份契约（openapi-typescript）
+#   services/api/internal/repo          ← db/queries/*.sql + db/migrations/*.sql（sqlc）
+#
+# 第三份曾经不在任何脚本里（R5）：modules.sql.go 在开发机上生成过、从未入版本库，
+# 而 service 层照常编译照常跑测试。干净检出的症状是一堆
+# undefined: repo.ListAllModules，排查方向会指向"谁删了文件"。
 #
 # 判据：**重跑 codegen 之后生成物逐字节不变** —— 也就是「躺在磁盘上的生成物，
-# 就是契约生成出来的那一份」。
+# 就是真源生成出来的那一份」。
 #
 # 为什么不用 `git diff --exit-code`（这条检查以前是那么写的）：
 # 那是拿 HEAD 当基准线，于是把两件性质完全不同的事混成了一件 ——
@@ -167,6 +176,7 @@ check_drift() {
   local paths=(
     services/api/internal/httpapi/gen
     packages/api-contract/src/schema.d.ts
+    services/api/internal/repo
   )
   local tmpdir idx
   if ! tmpdir="$(mktemp -d)"; then
@@ -187,20 +197,20 @@ check_drift() {
     return 1
   fi
   if ! GIT_INDEX_FILE="$idx" git diff --exit-code -- "${paths[@]}" >/dev/null; then
-    echo "磁盘上的生成物不是契约的产物 —— 重跑 codegen 之后它变了。差异："
+    echo "磁盘上的生成物不是真源的产物 —— 重跑 codegen 之后它变了。差异："
     GIT_INDEX_FILE="$idx" git diff --stat -- "${paths[@]}"
     echo "修法：跑 bash scripts/gen.sh，并把结果一起提交。"
     rm -f "$idx"; rmdir "$tmpdir" 2>/dev/null || true
     return 1
   fi
   rm -f "$idx"; rmdir "$tmpdir" 2>/dev/null || true
-  # 生成物与契约一致，但若相对 HEAD 还有未提交改动，提醒一句 ——
+  # 生成物与真源一致，但若相对 HEAD 还有未提交改动，提醒一句 ——
   # 提交时落下它们的话，下一个人的干净检出里生成物就是旧的。
   if ! git diff --quiet -- "${paths[@]}"; then
-    echo "  提示：生成物与契约一致，但相对 HEAD 有未提交改动 —— 提交时别落下它们。"
+    echo "  提示：生成物与真源一致，但相对 HEAD 有未提交改动 —— 提交时别落下它们。"
   fi
 }
-run "契约无漂移" check_drift
+run "生成物无漂移" check_drift
 
 # ---- 4. Go 测试（条数下限 + SKIP 必须为 0）----
 step "Go 测试"
@@ -382,6 +392,25 @@ else
   # 需要先起 API 与 web 预览。缺哪台就明说，不静默跳过 ——
   # 静默跳过正是"守卫腐烂"的第一步。
   run "acceptance-app.mjs（需 :8080 API + :8081 web 预览）" node scripts/acceptance-app.mjs
+fi
+
+# ---- 11. 模块化冒烟 ----
+step "模块化冒烟（活服务器）"
+# 与 security-probe / acceptance 同一层：验的是"真实 HTTP 栈 + 真实中间件链"下
+# 运营点一下开关，前端看到的东西是否真的跟着变。
+#
+# 刻意与 go test 分开：那些用例跑在进程里、用假 loader 驱动 Store，
+# 走不到 authGate/moduleGate/rateLimitGate 这条真实链。而模块化最要紧的那条
+# ——「moduleGate 真的挂上了，且关掉的模块真的被挡住」—— 只有端到端才验得到：
+# 判别信号是同一个 URL 在开关两种状态下返回**不同形状的 404**
+# （problem+json vs chi 的纯文本）。
+#
+# 它会写模块状态，跑完自动还原（见脚本里的 finally）。中途中断会留下
+# "community 处于启用态"，所以只对本地环境跑（脚本里有非本机默认拒绝）。
+if [ "$QUICK" = "1" ]; then
+  echo "  $QUICK_SKIP_REASON"
+else
+  run "module-smoke.mjs（需 :8080 API + 已 seed 的 PG）" node scripts/module-smoke.mjs
 fi
 
 # ---- 汇总 ----

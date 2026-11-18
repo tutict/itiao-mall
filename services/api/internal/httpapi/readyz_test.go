@@ -28,6 +28,7 @@ func TestReadyz_DoesNotLeakDependencyError(t *testing.T) {
 	handler := readyzHandler(
 		func(context.Context) error { return errors.New(secret) },
 		func(context.Context) error { return errors.New("dial tcp [::1]:6379: connectex: 拒绝连接") },
+		nil,
 	)
 
 	rec := httptest.NewRecorder()
@@ -77,6 +78,7 @@ func TestReadyz_HealthyReportsOk(t *testing.T) {
 	handler := readyzHandler(
 		func(context.Context) error { return nil },
 		func(context.Context) error { return nil },
+		nil,
 	)
 
 	rec := httptest.NewRecorder()
@@ -99,5 +101,28 @@ func TestReadyz_HealthyReportsOk(t *testing.T) {
 	}
 	if got.Checks["pg"] != "ok" || got.Checks["redis"] != "ok" {
 		t.Errorf("健康时 checks 应为全 ok，实际: %v", got.Checks)
+	}
+}
+
+func TestReadyz_ResourceDegradationIsReportedWithoutTakingMallOffline(t *testing.T) {
+	handler := readyzHandler(
+		func(context.Context) error { return nil },
+		func(context.Context) error { return nil },
+		func(context.Context) error { return errors.New("resource scanner unavailable") },
+	)
+	rec := httptest.NewRecorder()
+	handler(rec, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+	var got struct {
+		Status string            `json:"status"`
+		Checks map[string]string `json:"checks"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusOK || got.Status != "ready" {
+		t.Fatalf("optional resource outage should not remove core API readiness: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if got.Checks["resources"] != "degraded" {
+		t.Fatalf("resource check=%q, want degraded", got.Checks["resources"])
 	}
 }

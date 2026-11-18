@@ -54,6 +54,45 @@ func baseEnv(t *testing.T) {
 	t.Setenv("RATE_LIMIT_REDIS_POOL_SIZE", "100")
 	t.Setenv("RATE_LIMIT_BREAKER_THRESHOLD", "5")
 	t.Setenv("RATE_LIMIT_BREAKER_OPEN", "5s")
+	t.Setenv("RESOURCE_STORAGE_ROOT", ".tmp/resources")
+	t.Setenv("RESOURCE_MAX_FILE_BYTES", "104857600")
+	t.Setenv("RESOURCE_STORAGE_MAX_BYTES", "10737418240")
+	t.Setenv("RESOURCE_TRANSFER_TIMEOUT", "10m")
+	t.Setenv("CLAMD_ADDR", "127.0.0.1:3310")
+}
+
+func TestValidate_ResourceUploadConfiguration(t *testing.T) {
+	cases := []struct {
+		name       string
+		env        map[string]string
+		wantErrSub string
+	}{
+		{"部署可覆盖上传上限", map[string]string{"RESOURCE_MAX_FILE_BYTES": "536870912"}, ""},
+		{"存储配额不能小于单包上限", map[string]string{"RESOURCE_STORAGE_MAX_BYTES": "52428800"}, "RESOURCE_STORAGE_MAX_BYTES"},
+		{"零文件上限拒绝", map[string]string{"RESOURCE_MAX_FILE_BYTES": "0"}, "RESOURCE_MAX_FILE_BYTES"},
+		{"负文件上限拒绝", map[string]string{"RESOURCE_MAX_FILE_BYTES": "-1"}, "RESOURCE_MAX_FILE_BYTES"},
+		{"空存储根目录拒绝", map[string]string{"RESOURCE_STORAGE_ROOT": " "}, "RESOURCE_STORAGE_ROOT"},
+		{"非正传输超时拒绝", map[string]string{"RESOURCE_TRANSFER_TIMEOUT": "0s"}, "RESOURCE_TRANSFER_TIMEOUT"},
+		{"非法 ClamAV 地址拒绝", map[string]string{"CLAMD_ADDR": " "}, "CLAMD_ADDR"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			baseEnv(t)
+			for key, value := range tc.env {
+				t.Setenv(key, value)
+			}
+			_, err := Load()
+			if tc.wantErrSub == "" {
+				if err != nil {
+					t.Fatalf("Load unexpectedly failed: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErrSub) {
+				t.Fatalf("Load error = %v, want mention %q", err, tc.wantErrSub)
+			}
+		})
+	}
 }
 
 // TestValidate_MockProvidersRejectedInProd 是这一组的核心断言。
@@ -406,6 +445,7 @@ func TestDefaults_AreProtective(t *testing.T) {
 		"MAX_CONNS", "MAX_INFLIGHT_REQUESTS",
 		"PG_MAX_CONNS", "REDIS_POOL_SIZE", "RATE_LIMIT_REDIS_POOL_SIZE",
 		"RATE_LIMIT_BREAKER_THRESHOLD", "RATE_LIMIT_BREAKER_OPEN",
+		"RESOURCE_STORAGE_ROOT", "RESOURCE_MAX_FILE_BYTES", "RESOURCE_TRANSFER_TIMEOUT", "CLAMD_ADDR",
 	)
 
 	cfg, err := Load()
@@ -433,6 +473,12 @@ func TestDefaults_AreProtective(t *testing.T) {
 	}
 	if cfg.RateLimitBreakerOpen <= 0 {
 		t.Error("RATE_LIMIT_BREAKER_OPEN 默认必须为正")
+	}
+	if cfg.ResourceMaxFileBytes <= 0 {
+		t.Error("RESOURCE_MAX_FILE_BYTES 默认必须为正，并可由部署配置覆盖")
+	}
+	if cfg.ResourceTransferTimeout <= 0 || strings.TrimSpace(cfg.ClamdAddr) == "" {
+		t.Error("资源上传超时与 ClamAV 地址默认必须有效")
 	}
 }
 

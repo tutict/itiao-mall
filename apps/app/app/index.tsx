@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { TextInput } from 'react-native';
 import { PAYMENT_PROVIDER } from '../src/config';
@@ -6,6 +6,7 @@ import { useSession } from '../src/session';
 import { Button, Card, colors, ErrorText, Loading, Muted, Screen, Title } from '../src/ui';
 
 export default function LoginScreen() {
+  const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
   const { state, loginWechat, logout } = useSession();
   const [nickname, setNickname] = useState('测试用户');
   const [busy, setBusy] = useState(false);
@@ -25,6 +26,10 @@ export default function LoginScreen() {
           </Muted>
           <Muted>用户 ID：{state.session.user.id}</Muted>
           <Button label="去逛商品" onPress={() => router.replace('/products')} />
+          <Button label="浏览数字资源" variant="secondary" onPress={() => router.push('/resources')} />
+          {typeof returnTo === 'string' && (returnTo === '/resources' || returnTo === '/resource-entitlements' || /^\/resource\/[0-9a-f-]+$/i.test(returnTo))
+            ? <Button label="继续刚才的操作" onPress={() => router.replace(returnTo as '/resources' | '/resource-entitlements' | `/resource/${string}`)} /> : null}
+          {state.session.user.role === 'merchant' ? <Button label="商户资源工作台" variant="secondary" onPress={() => router.push('/merchant')} /> : null}
           <Button label="退出登录" variant="secondary" onPress={() => void logout()} />
         </Card>
       </Screen>
@@ -72,6 +77,13 @@ export default function LoginScreen() {
         {error ? <ErrorText>{error}</ErrorText> : null}
 
         <Button label="微信一键登录" onPress={() => void handleLogin()} loading={busy} />
+        <Button
+          label="管理员入口"
+          variant="secondary"
+          onPress={() => router.push('/admin/login')}
+        />
+        <Button label="公开资源库" variant="secondary" onPress={() => router.push('/resources')} />
+        <Button label="商户入口" variant="secondary" onPress={() => router.push('/merchant/login')} />
       </Card>
 
       <Muted>

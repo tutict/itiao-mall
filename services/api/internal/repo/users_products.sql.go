@@ -14,6 +14,7 @@ import (
 const countProducts = `-- name: CountProducts :one
 SELECT COUNT(*)::bigint FROM products p
 WHERE p.status = 'ON_SALE'
+  AND p.delivery_type = 'PHYSICAL'
   AND ($1::text IS NULL OR p.title ILIKE '%' || $1::text || '%')
   AND ($2::text IS NULL OR p.category = $2::text)
 `
@@ -99,7 +100,7 @@ func (q *Queries) CreateWechatUser(ctx context.Context, arg CreateWechatUserPara
 }
 
 const getProductByID = `-- name: GetProductByID :one
-SELECT id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at FROM products WHERE id = $1::uuid LIMIT 1
+SELECT id, merchant_id, title, description, category, cover_url, status, created_at, updated_at, reject_reason, submitted_at, reviewed_by, reviewed_at, delivery_type FROM products WHERE id = $1::uuid AND delivery_type = 'PHYSICAL' LIMIT 1
 `
 
 func (q *Queries) GetProductByID(ctx context.Context, id string) (Product, error) {
@@ -119,6 +120,7 @@ func (q *Queries) GetProductByID(ctx context.Context, id string) (Product, error
 		&i.SubmittedAt,
 		&i.ReviewedBy,
 		&i.ReviewedAt,
+		&i.DeliveryType,
 	)
 	return i, err
 }
@@ -237,6 +239,7 @@ SELECT
 FROM products p
 LEFT JOIN skus s ON s.product_id = p.id
 WHERE p.status = 'ON_SALE'
+  AND p.delivery_type = 'PHYSICAL'
   AND ($1::text IS NULL OR p.title ILIKE '%' || $1::text || '%')
   AND ($2::text IS NULL OR p.category = $2::text)
 GROUP BY p.id

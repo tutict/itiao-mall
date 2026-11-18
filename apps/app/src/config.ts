@@ -18,3 +18,6 @@ export const API_BASE_URL = process.env.EXPO_PUBLIC_API_BASE_URL ?? defaultBaseU
 
 /** mock 网关下才有意义：支付回调用。 */
 export const PAYMENT_PROVIDER = process.env.EXPO_PUBLIC_PAYMENT_PROVIDER ?? 'mock';
+
+/** Keep browser upload timeout aligned with the API's RESOURCE_TRANSFER_TIMEOUT. */
+export const RESOURCE_TRANSFER_TIMEOUT_MS = Number(process.env.EXPO_PUBLIC_RESOURCE_TRANSFER_TIMEOUT_MS ?? 600_000);

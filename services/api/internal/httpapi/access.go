@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/tutic/itiao-mall/services/api/internal/auth"
+	"github.com/tutic/itiao-mall/services/api/internal/modules"
 )
 
 // accessLevel 是一次请求被允许的程度。
@@ -30,6 +31,9 @@ type access struct {
 	prefix  string
 	methods []string // 空 = 不限方法
 	roles   []string // 仅 levelRoles 时生效
+	// pathTemplate 表示按完整路径段匹配的 OpenAPI 风格模板（如 /x/{id}/y）。
+	// 它用于模块内有公开详情和私有操作的情况，避免用大前缀误放行子路由。
+	pathTemplate string
 
 	// requireApprovedMerchant 表示这条路径额外要求「商户入驻已通过」。
 	//
@@ -50,10 +54,33 @@ type access struct {
 // 将来随手加一个接口就可能把权限意外放宽。段边界要求 path 恰好等于 prefix，
 // 或者以 `prefix + "/"` 开头。
 func (a access) matchesPath(path string) bool {
+	if a.pathTemplate != "" {
+		return matchPathTemplate(a.pathTemplate, path)
+	}
 	if a.prefix == "" {
 		return false
 	}
 	return path == a.prefix || strings.HasPrefix(path, a.prefix+"/")
+}
+
+func matchPathTemplate(pattern, path string) bool {
+	want := strings.Split(strings.Trim(pattern, "/"), "/")
+	got := strings.Split(strings.Trim(path, "/"), "/")
+	if len(want) != len(got) {
+		return false
+	}
+	for i := range want {
+		if strings.HasPrefix(want[i], "{") && strings.HasSuffix(want[i], "}") {
+			if got[i] == "" {
+				return false
+			}
+			continue
+		}
+		if want[i] != got[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (a access) matchesMethod(method string) bool {
@@ -93,6 +120,32 @@ func (a access) allowsRole(role string) bool {
 // paymentProvider 参与构表：mock 支付回调只在 mock 模式下存在。换成真实支付后
 // 这个入口必须当作不存在，绝不能留一个能凭空把订单改成已支付的公开入口。
 func routePolicy(paymentProvider string) []access {
+	return buildRoutePolicy(paymentProvider, nil)
+}
+
+// buildRoutePolicy 构造路由策略表。
+//
+// reg 是模块注册表，可为 nil。传进来的作用只有一个：**把每个模块的前缀
+// 登记成「任意已登录角色可访问」**。
+//
+// 为什么模块前缀要单独登记，而不是靠加一条大前缀通配：
+//
+//  1. 铁律 3 说「公开端点逐条列举，绝不用大前缀」—— 大前缀是 fail-open，
+//     将来模块加自己的子接口（比如 `/api/v1/community/admin`）会被顺带放行，
+//     而毫无信号。逐条登记意味着"新增端点忘了登记 = 401"，那才是我们要的方向。
+//  2. 但模块前缀是**一个 key 对应一整棵子树**，手工逐条登记必然漏 —— 而漏了
+//     的后果正是我们这轮踩到的：moduleGate 排在 authGate 之后，
+//     未登记的模块路径在 authGate 就被 401 挡掉，**门禁根本没机会执行**。
+//     于是"模块关闭 → 404"永远观察不到，只看到"模块关闭 → 401"。
+//  3. 登记成 levelAnyRole（而非 levelPublic）意味着：模块端点必须登录，
+//     但**任何角色都能进** —— 可见性由 moduleGate 按分域规则判定。
+//     两者分工明确：authGate 答"这个请求有没有身份"，moduleGate 答
+//     "这个身份能不能看到这个模块"。
+//
+// 模块 role 的细粒度（社区图文给 user、商户后台给 merchant）留给里程碑 C：
+// 那时模块需要自己的 AccessRoles()，策略表按模块 key 生成不同 level。
+// 现在统一 levelAnyRole 是**更严**的一档 —— 至少身份必须存在。
+func buildRoutePolicy(paymentProvider string, reg *modules.Registry) []access {
 	table := []access{
 		// 探针。只放 GET —— 探针永远只用 GET，能收窄就收窄。
 		{level: levelPublic, prefix: "/healthz", methods: []string{http.MethodGet}},
@@ -113,6 +166,15 @@ func routePolicy(paymentProvider string) []access {
 
 		// 看自己的信息：三个角色的前端都要用，所以是「任意已登录」。
 		{level: levelAnyRole, prefix: "/api/v1/me"},
+
+		// 模块清单：公开。未登录浏览商品是既定行为，首页形态不能等登录后才决定；
+		// 它泄露的只是"这个部署有哪些功能"。
+		// 只放 GET —— 模块状态只能由 admin 改，用户侧没有任何写操作。
+		//
+		// ★ 这条必须存在：模块化之后 /api/v1/modules 是核心端点，
+		//   若漏登记，未登录的用户打它会得到 401 而不是模块清单，
+		//   而前端会以为"这个部署没有任何模块"。
+		{level: levelPublic, prefix: "/api/v1/modules", methods: []string{http.MethodGet}},
 
 		// 用户端业务。刻意只放 user —— 商户账号去加购物车、下单没有业务意义，
 		// 放进来只会让「这个 token 到底能干什么」变模糊，也让越权测试多一堆无意义的组合。
@@ -152,7 +214,66 @@ func routePolicy(paymentProvider string) []access {
 		})
 	}
 
+	// 资源模块拥有公开目录/详情、用户操作、商户管理与管理员审核。
+	// 这些精确路由必须先于模块前缀的 levelAnyRole 回退项，特别是公开详情模板
+	// 不能覆盖 /mine、/review-queue 或详情下的购买/下载操作。
+	if reg != nil {
+		if _, ok := reg.Module("resources"); ok {
+			table = append(table, resourceRoutePolicies()...)
+		}
+	}
+
+	// 模块前缀：逐条登记，来源是注册表而不是硬编码。
+	//
+	// 排在最后 —— policyFor 返回**第一个**命中项，而模块前缀已被
+	// validate 保证不与任何核心前缀重叠，所以顺序不影响结果；
+	// 放最后是为了读代码时先看到核心策略。
+	if reg != nil {
+		for _, m := range reg.Modules() {
+			table = append(table, access{
+				level:  levelAnyRole,
+				prefix: m.RoutePrefix(),
+			})
+		}
+	}
+
 	return table
+}
+
+func resourceRoutePolicies() []access {
+	const base = "/api/v1/resources"
+	merchant := func(method, path string) access {
+		return access{level: levelRoles, pathTemplate: path, methods: []string{method}, roles: []string{auth.RoleMerchant}, requireApprovedMerchant: true}
+	}
+	user := func(method, path string) access {
+		return access{level: levelRoles, pathTemplate: path, methods: []string{method}, roles: []string{auth.RoleUser}}
+	}
+	admin := func(method, path string) access {
+		return access{level: levelRoles, pathTemplate: path, methods: []string{method}, roles: []string{auth.RoleAdmin}}
+	}
+	public := func(method, path string) access {
+		return access{level: levelPublic, pathTemplate: path, methods: []string{method}}
+	}
+	return []access{
+		// Static routes precede the public one-segment detail pattern.
+		merchant(http.MethodGet, base+"/mine"),
+		user(http.MethodGet, base+"/entitlements"),
+		admin(http.MethodGet, base+"/review-queue"),
+		public(http.MethodGet, base),
+		public(http.MethodGet, base+"/download"),
+		public(http.MethodGet, base+"/{resourceId}"),
+		merchant(http.MethodPost, base),
+		merchant(http.MethodPut, base+"/{resourceId}"),
+		merchant(http.MethodPost, base+"/{resourceId}/upload"),
+		merchant(http.MethodPost, base+"/{resourceId}/submit"),
+		merchant(http.MethodPost, base+"/{resourceId}/withdraw"),
+		merchant(http.MethodPost, base+"/{resourceId}/off-shelf"),
+		merchant(http.MethodPost, base+"/{resourceId}/on-shelf"),
+		user(http.MethodPost, base+"/{resourceId}/claim"),
+		user(http.MethodPost, base+"/{resourceId}/purchase"),
+		user(http.MethodPost, base+"/{resourceId}/download-ticket"),
+		admin(http.MethodPost, base+"/{resourceId}/review"),
+	}
 }
 
 // policyFor 查出某次请求适用的访问策略。查不到返回零值（levelDeny），即拒绝。

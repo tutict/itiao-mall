@@ -3,6 +3,9 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"math"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 
@@ -129,6 +132,14 @@ type Config struct {
 	// 若将来支持图片内联上传，这个值要按 base64 膨胀率（×1.37）重算。
 	MaxBodyBytes   int64 `env:"MAX_BODY_BYTES" envDefault:"1048576"`
 	MaxHeaderBytes int   `env:"MAX_HEADER_BYTES" envDefault:"16384"`
+
+	// Digital-resource storage and scanning. The upload ceiling is configurable per
+	// deployment; 100 MiB is the development default. Storage remains outside webroot.
+	ResourceStorageRoot     string        `env:"RESOURCE_STORAGE_ROOT" envDefault:".tmp/resources"`
+	ResourceStorageMaxBytes int64         `env:"RESOURCE_STORAGE_MAX_BYTES" envDefault:"10737418240"`
+	ResourceMaxFileBytes    int64         `env:"RESOURCE_MAX_FILE_BYTES" envDefault:"104857600"`
+	ResourceTransferTimeout time.Duration `env:"RESOURCE_TRANSFER_TIMEOUT" envDefault:"10m"`
+	ClamdAddr               string        `env:"CLAMD_ADDR" envDefault:"127.0.0.1:3310"`
 
 	// ============================ 并发与连接上限 ============================
 	//
@@ -285,6 +296,26 @@ func (c *Config) validate() error {
 		// 下限不是拍脑袋：比 1 KiB 还小的上限会让正常的登录/下单请求都过不去，
 		// 表现为"服务起来了但所有写操作都 413"，排查起来要翻好几层。
 		return fmt.Errorf("MAX_BODY_BYTES 不能小于 1024（当前 %d）", c.MaxBodyBytes)
+	}
+	if strings.TrimSpace(c.ResourceStorageRoot) == "" {
+		return fmt.Errorf("RESOURCE_STORAGE_ROOT 不能为空")
+	}
+	if c.ResourceMaxFileBytes <= 0 || c.ResourceMaxFileBytes > math.MaxInt64-(64<<10) {
+		return fmt.Errorf("RESOURCE_MAX_FILE_BYTES 必须为正数且预留 multipart 上限余量（当前 %d）", c.ResourceMaxFileBytes)
+	}
+	if c.ResourceStorageMaxBytes <= 0 || c.ResourceStorageMaxBytes < c.ResourceMaxFileBytes {
+		return fmt.Errorf("RESOURCE_STORAGE_MAX_BYTES 必须大于等于 RESOURCE_MAX_FILE_BYTES（当前 %d）", c.ResourceStorageMaxBytes)
+	}
+	if c.ResourceTransferTimeout <= 0 {
+		return fmt.Errorf("RESOURCE_TRANSFER_TIMEOUT 必须为正数")
+	}
+	host, port, err := net.SplitHostPort(strings.TrimSpace(c.ClamdAddr))
+	if err != nil || host == "" {
+		return fmt.Errorf("CLAMD_ADDR 必须是 host:port 形式的 TCP 地址")
+	}
+	portNum, err := strconv.Atoi(port)
+	if err != nil || portNum < 1 || portNum > 65535 {
+		return fmt.Errorf("CLAMD_ADDR 端口必须在 1..65535 之间")
 	}
 	if c.MaxHeaderBytes < 4096 {
 		// Go 的 http.Server 默认 1 MiB。我们主动收到 16 KiB —— HTTP 头里

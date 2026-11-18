@@ -12,21 +12,64 @@ import (
 	"github.com/tutic/itiao-mall/services/api/internal/domain"
 	"github.com/tutic/itiao-mall/services/api/internal/httpapi/gen"
 	"github.com/tutic/itiao-mall/services/api/internal/payment"
+	resourceStorage "github.com/tutic/itiao-mall/services/api/internal/resources/storage"
 	"github.com/tutic/itiao-mall/services/api/internal/service"
 )
 
-// Handler 实现契约生成的 StrictServerInterface。
+// coreHandler 实现**核心交易链路**的契约方法（auth / me / products / cart /
+// orders / payment / merchant / admin）。它是 Handler 的一部分，不是 Handler 本身。
+//
+// 拆开是为了模块化：核心方法与模块方法在同一份契约里（单一 yaml 是真源），
+// 但实现必须能分开演进。模块在里程碑 B 起各自实现自己的方法，
+// 由 Handler 嵌入组合（见下）。
 //
 // 这里刻意不做错误 → 状态码的映射：业务方法直接返回哨兵错误，
 // 由 NewStrictHandlerWithOptions 的 ResponseErrorHandlerFunc 统一调用 WriteProblem。
 // 映射只存在一处，加接口时不可能漏掉。
-type Handler struct {
+type coreHandler struct {
 	svc *service.Service
 }
 
+func newCoreHandler(svc *service.Service) *coreHandler { return &coreHandler{svc: svc} }
+
+// Handler 是最终对外暴露的 StrictServerInterface：核心 + 若干模块的嵌入组合。
+//
+// 用 Go 嵌入而不是把模块方法并进一个大 struct：模块的依赖构造留在自己的包里，
+// 核心包不需要知道 community 有几个方法、依赖什么。
+//
+// 一个被当作特性用的副作用：两个模块若出现同名方法（oapi-codegen 按
+// operationId 生成方法名），嵌入会产生 ambiguous selector **编译错误**。
+// 这强制契约的 operationId 全局唯一 —— 而它本来就该唯一，
+// 否则 TypeScript 侧的客户端方法也会互相覆盖。
+//
+// 里程碑 B 起在此追加模块，形如：
+//
+//	type Handler struct {
+//		*coreHandler
+//		*moduleAdminHandler
+//		*community.StrictHandler
+//		*video.StrictHandler
+//	}
+type Handler struct {
+	*coreHandler
+	*moduleAdminHandler
+	*resourceHandler
+}
+
+// 编译期断言：契约里每条端点都必须有实现。
+//
+// 模块化之后这条断言比之前更重要 —— 它是"模块加了契约端点却忘了写 handler"
+// 的唯一自动防线。漏一个方法，这里立刻红；没有它，
+// 现象是运行期某个端点 500，而排查的人会先去看数据库。
 var _ gen.StrictServerInterface = (*Handler)(nil)
 
-func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
+func NewHandler(svc *service.Service, store resourceStorage.Storage, maxResourceFileBytes int64) *Handler {
+	return &Handler{
+		coreHandler:        newCoreHandler(svc),
+		moduleAdminHandler: newModuleAdminHandler(svc),
+		resourceHandler:    newResourceHandler(svc, store, maxResourceFileBytes),
+	}
+}
 
 // mustUser 取出当前登录用户；未认证返回 ErrUnauthorized。
 func mustUser(ctx context.Context) (*auth.Claims, error) {
@@ -39,13 +82,13 @@ func mustUser(ctx context.Context) (*auth.Claims, error) {
 
 // ---------- 运维 ----------
 
-func (h *Handler) Healthz(_ context.Context, _ gen.HealthzRequestObject) (gen.HealthzResponseObject, error) {
+func (h *coreHandler) Healthz(_ context.Context, _ gen.HealthzRequestObject) (gen.HealthzResponseObject, error) {
 	return gen.Healthz200JSONResponse{Status: "ok"}, nil
 }
 
 // ---------- 认证 ----------
 
-func (h *Handler) LoginWechat(ctx context.Context, req gen.LoginWechatRequestObject) (gen.LoginWechatResponseObject, error) {
+func (h *coreHandler) LoginWechat(ctx context.Context, req gen.LoginWechatRequestObject) (gen.LoginWechatResponseObject, error) {
 	if req.Body == nil {
 		return nil, fmt.Errorf("%w: 请求体为空", auth.ErrInvalidCredentials)
 	}
@@ -56,7 +99,7 @@ func (h *Handler) LoginWechat(ctx context.Context, req gen.LoginWechatRequestObj
 	return gen.LoginWechat200JSONResponse(toGenSession(sess)), nil
 }
 
-func (h *Handler) LoginMerchant(ctx context.Context, req gen.LoginMerchantRequestObject) (gen.LoginMerchantResponseObject, error) {
+func (h *coreHandler) LoginMerchant(ctx context.Context, req gen.LoginMerchantRequestObject) (gen.LoginMerchantResponseObject, error) {
 	if req.Body == nil {
 		return nil, fmt.Errorf("%w: 请求体为空", domain.ErrInvalidCredentials)
 	}
@@ -69,7 +112,7 @@ func (h *Handler) LoginMerchant(ctx context.Context, req gen.LoginMerchantReques
 
 // LoginAdmin 管理员端登录。与 LoginMerchant 是同一套实现的两个入口，
 // 差别只在各自要求的角色（见 service 层 loginWithPassword）。
-func (h *Handler) LoginAdmin(ctx context.Context, req gen.LoginAdminRequestObject) (gen.LoginAdminResponseObject, error) {
+func (h *coreHandler) LoginAdmin(ctx context.Context, req gen.LoginAdminRequestObject) (gen.LoginAdminResponseObject, error) {
 	if req.Body == nil {
 		return nil, fmt.Errorf("%w: 请求体为空", domain.ErrInvalidCredentials)
 	}
@@ -80,7 +123,7 @@ func (h *Handler) LoginAdmin(ctx context.Context, req gen.LoginAdminRequestObjec
 	return gen.LoginAdmin200JSONResponse(toGenSession(sess)), nil
 }
 
-func (h *Handler) RefreshToken(ctx context.Context, req gen.RefreshTokenRequestObject) (gen.RefreshTokenResponseObject, error) {
+func (h *coreHandler) RefreshToken(ctx context.Context, req gen.RefreshTokenRequestObject) (gen.RefreshTokenResponseObject, error) {
 	if req.Body == nil {
 		return nil, auth.ErrRefreshInvalid
 	}
@@ -91,7 +134,7 @@ func (h *Handler) RefreshToken(ctx context.Context, req gen.RefreshTokenRequestO
 	return gen.RefreshToken200JSONResponse(toGenSession(sess)), nil
 }
 
-func (h *Handler) Logout(ctx context.Context, req gen.LogoutRequestObject) (gen.LogoutResponseObject, error) {
+func (h *coreHandler) Logout(ctx context.Context, req gen.LogoutRequestObject) (gen.LogoutResponseObject, error) {
 	if req.Body != nil {
 		if err := h.svc.Logout(ctx, req.Body.RefreshToken); err != nil {
 			return nil, err
@@ -102,7 +145,7 @@ func (h *Handler) Logout(ctx context.Context, req gen.LogoutRequestObject) (gen.
 
 // ---------- 当前用户 ----------
 
-func (h *Handler) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeResponseObject, error) {
+func (h *coreHandler) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetMeResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -116,7 +159,7 @@ func (h *Handler) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.GetM
 
 // ---------- 商品 ----------
 
-func (h *Handler) ListProducts(ctx context.Context, req gen.ListProductsRequestObject) (gen.ListProductsResponseObject, error) {
+func (h *coreHandler) ListProducts(ctx context.Context, req gen.ListProductsRequestObject) (gen.ListProductsResponseObject, error) {
 	page := derefInt32(req.Params.Page, 1)
 	pageSize := derefInt32(req.Params.PageSize, 20)
 
@@ -136,7 +179,7 @@ func (h *Handler) ListProducts(ctx context.Context, req gen.ListProductsRequestO
 	}, nil
 }
 
-func (h *Handler) GetProduct(ctx context.Context, req gen.GetProductRequestObject) (gen.GetProductResponseObject, error) {
+func (h *coreHandler) GetProduct(ctx context.Context, req gen.GetProductRequestObject) (gen.GetProductResponseObject, error) {
 	p, skus, err := h.svc.GetProduct(ctx, req.ProductId.String())
 	if err != nil {
 		return nil, err
@@ -146,7 +189,7 @@ func (h *Handler) GetProduct(ctx context.Context, req gen.GetProductRequestObjec
 
 // ---------- 购物车 ----------
 
-func (h *Handler) GetCart(ctx context.Context, _ gen.GetCartRequestObject) (gen.GetCartResponseObject, error) {
+func (h *coreHandler) GetCart(ctx context.Context, _ gen.GetCartRequestObject) (gen.GetCartResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -158,7 +201,7 @@ func (h *Handler) GetCart(ctx context.Context, _ gen.GetCartRequestObject) (gen.
 	return gen.GetCart200JSONResponse(toGenCart(items, total)), nil
 }
 
-func (h *Handler) PutCartItem(ctx context.Context, req gen.PutCartItemRequestObject) (gen.PutCartItemResponseObject, error) {
+func (h *coreHandler) PutCartItem(ctx context.Context, req gen.PutCartItemRequestObject) (gen.PutCartItemResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -176,7 +219,7 @@ func (h *Handler) PutCartItem(ctx context.Context, req gen.PutCartItemRequestObj
 	return gen.PutCartItem200JSONResponse(toGenCart(items, total)), nil
 }
 
-func (h *Handler) DeleteCartItem(ctx context.Context, req gen.DeleteCartItemRequestObject) (gen.DeleteCartItemResponseObject, error) {
+func (h *coreHandler) DeleteCartItem(ctx context.Context, req gen.DeleteCartItemRequestObject) (gen.DeleteCartItemResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -193,7 +236,7 @@ func (h *Handler) DeleteCartItem(ctx context.Context, req gen.DeleteCartItemRequ
 
 // ---------- 订单 ----------
 
-func (h *Handler) CreateOrder(ctx context.Context, req gen.CreateOrderRequestObject) (gen.CreateOrderResponseObject, error) {
+func (h *coreHandler) CreateOrder(ctx context.Context, req gen.CreateOrderRequestObject) (gen.CreateOrderResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -219,7 +262,7 @@ func (h *Handler) CreateOrder(ctx context.Context, req gen.CreateOrderRequestObj
 	return gen.CreateOrder201JSONResponse(toGenOrder(view)), nil
 }
 
-func (h *Handler) ListOrders(ctx context.Context, req gen.ListOrdersRequestObject) (gen.ListOrdersResponseObject, error) {
+func (h *coreHandler) ListOrders(ctx context.Context, req gen.ListOrdersRequestObject) (gen.ListOrdersResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -252,7 +295,7 @@ func (h *Handler) ListOrders(ctx context.Context, req gen.ListOrdersRequestObjec
 	}, nil
 }
 
-func (h *Handler) GetOrder(ctx context.Context, req gen.GetOrderRequestObject) (gen.GetOrderResponseObject, error) {
+func (h *coreHandler) GetOrder(ctx context.Context, req gen.GetOrderRequestObject) (gen.GetOrderResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -268,7 +311,7 @@ func (h *Handler) GetOrder(ctx context.Context, req gen.GetOrderRequestObject) (
 
 // RegisterMerchant 商户自助注册。注册即建号，但入驻资料是 PENDING ——
 // 在平台放行之前，除 profile 之外的商户接口都会被 merchantStatusGate 挡掉。
-func (h *Handler) RegisterMerchant(ctx context.Context, req gen.RegisterMerchantRequestObject) (gen.RegisterMerchantResponseObject, error) {
+func (h *coreHandler) RegisterMerchant(ctx context.Context, req gen.RegisterMerchantRequestObject) (gen.RegisterMerchantResponseObject, error) {
 	if req.Body == nil {
 		return nil, fmt.Errorf("%w: 请求体为空", domain.ErrValidation)
 	}
@@ -285,7 +328,7 @@ func (h *Handler) RegisterMerchant(ctx context.Context, req gen.RegisterMerchant
 	return gen.RegisterMerchant201JSONResponse(toGenSession(sess)), nil
 }
 
-func (h *Handler) GetMerchantProfile(ctx context.Context, _ gen.GetMerchantProfileRequestObject) (gen.GetMerchantProfileResponseObject, error) {
+func (h *coreHandler) GetMerchantProfile(ctx context.Context, _ gen.GetMerchantProfileRequestObject) (gen.GetMerchantProfileResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -297,7 +340,7 @@ func (h *Handler) GetMerchantProfile(ctx context.Context, _ gen.GetMerchantProfi
 	return gen.GetMerchantProfile200JSONResponse(toGenMerchantProfile(view)), nil
 }
 
-func (h *Handler) UpdateMerchantProfile(ctx context.Context, req gen.UpdateMerchantProfileRequestObject) (gen.UpdateMerchantProfileResponseObject, error) {
+func (h *coreHandler) UpdateMerchantProfile(ctx context.Context, req gen.UpdateMerchantProfileRequestObject) (gen.UpdateMerchantProfileResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -320,7 +363,7 @@ func (h *Handler) UpdateMerchantProfile(ctx context.Context, req gen.UpdateMerch
 
 // ---------- 平台审核 ----------
 
-func (h *Handler) ListMerchants(ctx context.Context, req gen.ListMerchantsRequestObject) (gen.ListMerchantsResponseObject, error) {
+func (h *coreHandler) ListMerchants(ctx context.Context, req gen.ListMerchantsRequestObject) (gen.ListMerchantsResponseObject, error) {
 	page := derefInt32(req.Params.Page, 1)
 	pageSize := derefInt32(req.Params.PageSize, 20)
 
@@ -346,7 +389,7 @@ func (h *Handler) ListMerchants(ctx context.Context, req gen.ListMerchantsReques
 	}, nil
 }
 
-func (h *Handler) ReviewMerchant(ctx context.Context, req gen.ReviewMerchantRequestObject) (gen.ReviewMerchantResponseObject, error) {
+func (h *coreHandler) ReviewMerchant(ctx context.Context, req gen.ReviewMerchantRequestObject) (gen.ReviewMerchantResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -369,7 +412,7 @@ func (h *Handler) ReviewMerchant(ctx context.Context, req gen.ReviewMerchantRequ
 
 // ---------- 商户商品 ----------
 
-func (h *Handler) ListMerchantProducts(ctx context.Context, req gen.ListMerchantProductsRequestObject) (gen.ListMerchantProductsResponseObject, error) {
+func (h *coreHandler) ListMerchantProducts(ctx context.Context, req gen.ListMerchantProductsRequestObject) (gen.ListMerchantProductsResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -394,7 +437,7 @@ func (h *Handler) ListMerchantProducts(ctx context.Context, req gen.ListMerchant
 	}, nil
 }
 
-func (h *Handler) CreateMerchantProduct(ctx context.Context, req gen.CreateMerchantProductRequestObject) (gen.CreateMerchantProductResponseObject, error) {
+func (h *coreHandler) CreateMerchantProduct(ctx context.Context, req gen.CreateMerchantProductRequestObject) (gen.CreateMerchantProductResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -409,7 +452,7 @@ func (h *Handler) CreateMerchantProduct(ctx context.Context, req gen.CreateMerch
 	return gen.CreateMerchantProduct201JSONResponse(toGenMerchantProduct(view)), nil
 }
 
-func (h *Handler) GetMerchantProduct(ctx context.Context, req gen.GetMerchantProductRequestObject) (gen.GetMerchantProductResponseObject, error) {
+func (h *coreHandler) GetMerchantProduct(ctx context.Context, req gen.GetMerchantProductRequestObject) (gen.GetMerchantProductResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -421,7 +464,7 @@ func (h *Handler) GetMerchantProduct(ctx context.Context, req gen.GetMerchantPro
 	return gen.GetMerchantProduct200JSONResponse(toGenMerchantProduct(view)), nil
 }
 
-func (h *Handler) UpdateMerchantProduct(ctx context.Context, req gen.UpdateMerchantProductRequestObject) (gen.UpdateMerchantProductResponseObject, error) {
+func (h *coreHandler) UpdateMerchantProduct(ctx context.Context, req gen.UpdateMerchantProductRequestObject) (gen.UpdateMerchantProductResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -436,7 +479,7 @@ func (h *Handler) UpdateMerchantProduct(ctx context.Context, req gen.UpdateMerch
 	return gen.UpdateMerchantProduct200JSONResponse(toGenMerchantProduct(view)), nil
 }
 
-func (h *Handler) DeleteMerchantProduct(ctx context.Context, req gen.DeleteMerchantProductRequestObject) (gen.DeleteMerchantProductResponseObject, error) {
+func (h *coreHandler) DeleteMerchantProduct(ctx context.Context, req gen.DeleteMerchantProductRequestObject) (gen.DeleteMerchantProductResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -453,7 +496,7 @@ func (h *Handler) DeleteMerchantProduct(ctx context.Context, req gen.DeleteMerch
 // 之前入驻审核的 CAS 分散在两处，那种重复的代价是"有一处忘了读回"，
 // 而响应里就会缺字段，客户端按缺字段的分支渲染出一个空页面。
 func merchantProductAction(
-	ctx context.Context, h *Handler, userID, productID string,
+	ctx context.Context, h *coreHandler, userID, productID string,
 	action func(context.Context, string, string) (*service.ProductView, error),
 ) (gen.MerchantProduct, error) {
 	view, err := action(ctx, userID, productID)
@@ -463,7 +506,7 @@ func merchantProductAction(
 	return toGenMerchantProduct(view), nil
 }
 
-func (h *Handler) SubmitMerchantProduct(ctx context.Context, req gen.SubmitMerchantProductRequestObject) (gen.SubmitMerchantProductResponseObject, error) {
+func (h *coreHandler) SubmitMerchantProduct(ctx context.Context, req gen.SubmitMerchantProductRequestObject) (gen.SubmitMerchantProductResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -475,7 +518,7 @@ func (h *Handler) SubmitMerchantProduct(ctx context.Context, req gen.SubmitMerch
 	return gen.SubmitMerchantProduct200JSONResponse(product), nil
 }
 
-func (h *Handler) WithdrawMerchantProduct(ctx context.Context, req gen.WithdrawMerchantProductRequestObject) (gen.WithdrawMerchantProductResponseObject, error) {
+func (h *coreHandler) WithdrawMerchantProduct(ctx context.Context, req gen.WithdrawMerchantProductRequestObject) (gen.WithdrawMerchantProductResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -487,7 +530,7 @@ func (h *Handler) WithdrawMerchantProduct(ctx context.Context, req gen.WithdrawM
 	return gen.WithdrawMerchantProduct200JSONResponse(product), nil
 }
 
-func (h *Handler) OffShelfMerchantProduct(ctx context.Context, req gen.OffShelfMerchantProductRequestObject) (gen.OffShelfMerchantProductResponseObject, error) {
+func (h *coreHandler) OffShelfMerchantProduct(ctx context.Context, req gen.OffShelfMerchantProductRequestObject) (gen.OffShelfMerchantProductResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -499,7 +542,7 @@ func (h *Handler) OffShelfMerchantProduct(ctx context.Context, req gen.OffShelfM
 	return gen.OffShelfMerchantProduct200JSONResponse(product), nil
 }
 
-func (h *Handler) OnShelfMerchantProduct(ctx context.Context, req gen.OnShelfMerchantProductRequestObject) (gen.OnShelfMerchantProductResponseObject, error) {
+func (h *coreHandler) OnShelfMerchantProduct(ctx context.Context, req gen.OnShelfMerchantProductRequestObject) (gen.OnShelfMerchantProductResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -513,7 +556,7 @@ func (h *Handler) OnShelfMerchantProduct(ctx context.Context, req gen.OnShelfMer
 
 // ---------- 商品审核 ----------
 
-func (h *Handler) ListProductsForReview(ctx context.Context, req gen.ListProductsForReviewRequestObject) (gen.ListProductsForReviewResponseObject, error) {
+func (h *coreHandler) ListProductsForReview(ctx context.Context, req gen.ListProductsForReviewRequestObject) (gen.ListProductsForReviewResponseObject, error) {
 	page := derefInt32(req.Params.Page, 1)
 	pageSize := derefInt32(req.Params.PageSize, 20)
 	status := ""
@@ -534,7 +577,7 @@ func (h *Handler) ListProductsForReview(ctx context.Context, req gen.ListProduct
 	}, nil
 }
 
-func (h *Handler) GetProductForReview(ctx context.Context, req gen.GetProductForReviewRequestObject) (gen.GetProductForReviewResponseObject, error) {
+func (h *coreHandler) GetProductForReview(ctx context.Context, req gen.GetProductForReviewRequestObject) (gen.GetProductForReviewResponseObject, error) {
 	view, err := h.svc.GetProductForReview(ctx, req.ProductId.String())
 	if err != nil {
 		return nil, err
@@ -542,7 +585,7 @@ func (h *Handler) GetProductForReview(ctx context.Context, req gen.GetProductFor
 	return gen.GetProductForReview200JSONResponse(toGenReviewProduct(view)), nil
 }
 
-func (h *Handler) ReviewProduct(ctx context.Context, req gen.ReviewProductRequestObject) (gen.ReviewProductResponseObject, error) {
+func (h *coreHandler) ReviewProduct(ctx context.Context, req gen.ReviewProductRequestObject) (gen.ReviewProductResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -562,7 +605,7 @@ func (h *Handler) ReviewProduct(ctx context.Context, req gen.ReviewProductReques
 
 // ---------- 支付 ----------
 
-func (h *Handler) PrepayOrder(ctx context.Context, req gen.PrepayOrderRequestObject) (gen.PrepayOrderResponseObject, error) {
+func (h *coreHandler) PrepayOrder(ctx context.Context, req gen.PrepayOrderRequestObject) (gen.PrepayOrderResponseObject, error) {
 	claims, err := mustUser(ctx)
 	if err != nil {
 		return nil, err
@@ -586,7 +629,7 @@ func (h *Handler) PrepayOrder(ctx context.Context, req gen.PrepayOrderRequestObj
 // MockPayNotify 是 mock 支付专用入口：把请求体重新序列化后交给 provider 的
 // ParseNotify 处理，这样"解析 → 幂等 → 改单"走的是与真实回调完全相同的那条路径，
 // 而不是另开一条捷径（捷径测不出真问题）。
-func (h *Handler) MockPayNotify(ctx context.Context, req gen.MockPayNotifyRequestObject) (gen.MockPayNotifyResponseObject, error) {
+func (h *coreHandler) MockPayNotify(ctx context.Context, req gen.MockPayNotifyRequestObject) (gen.MockPayNotifyResponseObject, error) {
 	if req.Body == nil || req.Body.OrderNo == "" {
 		return nil, fmt.Errorf("%w: 缺少 order_no", payment.ErrInvalidNotify)
 	}

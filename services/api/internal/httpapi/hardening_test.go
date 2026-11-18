@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // okHandler 是一个"正常业务"，只是把请求读完并回 200。
@@ -175,6 +176,84 @@ func TestBodyLimit_RejectsUnknownLength(t *testing.T) {
 	}
 	if reached {
 		t.Fatal("chunked 请求不该到达 handler")
+	}
+}
+
+func TestBodyLimit_ResourceUploadStreamsWithinItsConfiguredLimit(t *testing.T) {
+	const maxUpload = 8
+	body := "12345678"
+	reached := false
+	h := BodyLimitWithResourceUploads(4, maxUpload)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reached = true
+		got, err := io.ReadAll(r.Body)
+		if err != nil || string(got) != body {
+			t.Errorf("upload body = %q, err=%v", got, err)
+			w.WriteHeader(http.StatusRequestEntityTooLarge)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/resources/123e4567-e89b-12d3-a456-426614174000/upload", strings.NewReader(body))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !reached {
+		t.Fatalf("upload status=%d reached=%v", rec.Code, reached)
+	}
+}
+
+func TestBodyLimit_ResourceUploadAllowsChunkedButRejectsOverflow(t *testing.T) {
+	const maxUpload = 8
+	for _, tc := range []struct {
+		name string
+		body string
+		want int
+	}{{"within limit", "12345678", http.StatusOK}, {"over limit", "123456789", http.StatusRequestEntityTooLarge}} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/resources/123e4567-e89b-12d3-a456-426614174000/upload", strings.NewReader(tc.body))
+			req.ContentLength = -1
+			req.TransferEncoding = []string{"chunked"}
+			h := BodyLimitWithResourceUploads(4, maxUpload)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, err := io.ReadAll(r.Body)
+				if err != nil {
+					w.WriteHeader(http.StatusRequestEntityTooLarge)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status=%d, want %d", rec.Code, tc.want)
+			}
+		})
+	}
+}
+
+func TestTimeoutForResourceTransfersGivesFilesConfiguredDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path string
+		wantMin            time.Duration
+	}{
+		{"upload", http.MethodPost, "/api/v1/resources/123e4567-e89b-12d3-a456-426614174000/upload", 5 * time.Minute},
+		{"download", http.MethodGet, "/api/v1/resources/download", 5 * time.Minute},
+		{"ordinary API", http.MethodGet, "/api/v1/products", 20 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var remaining time.Duration
+			h := timeoutForResourceTransfers(30*time.Second, 6*time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				deadline, ok := r.Context().Deadline()
+				if !ok {
+					t.Error("request context has no deadline")
+					return
+				}
+				remaining = time.Until(deadline)
+			}))
+			req := httptest.NewRequest(tc.method, tc.path, nil)
+			h.ServeHTTP(httptest.NewRecorder(), req)
+			if remaining < tc.wantMin {
+				t.Fatalf("deadline remaining = %s, want at least %s", remaining, tc.wantMin)
+			}
+		})
 	}
 }
 

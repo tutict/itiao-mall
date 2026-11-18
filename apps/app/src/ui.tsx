@@ -6,6 +6,7 @@ import {
   type StyleProp,
   StyleSheet,
   Text,
+  type TextStyle,
   View,
   type ViewStyle,
 } from 'react-native';
@@ -58,8 +59,8 @@ export function Title({ children }: { children: ReactNode }) {
   return <Text style={styles.title}>{children}</Text>;
 }
 
-export function Muted({ children }: { children: ReactNode }) {
-  return <Text style={styles.muted}>{children}</Text>;
+export function Muted({ children, style }: { children: ReactNode; style?: StyleProp<TextStyle> }) {
+  return <Text style={[styles.muted, style]}>{children}</Text>;
 }
 
 export function Body({ children }: { children: ReactNode }) {
@@ -144,6 +145,30 @@ export function Loading({ label = '加载中' }: { label?: string }) {
 export function Row({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
   return <View style={[styles.row, style]}>{children}</View>;
 }
+
+/** 模块状态徽章。颜色只表示"开/关"，不做价值判断 —— 与订单状态那类不同。 */
+export function StatusBadge({ status }: { status: 'ENABLED' | 'DISABLED' | 'DEPRECATED' }) {
+  const tone = status === 'ENABLED' ? 'success' : status === 'DEPRECATED' ? 'warning' : 'neutral';
+  return <Badge text={MODULE_STATUS_LABEL[status]} tone={tone} />;
+}
+
+export const MODULE_STATUS_LABEL: Record<'ENABLED' | 'DISABLED' | 'DEPRECATED', string> = {
+  ENABLED: '已启用',
+  DISABLED: '已关闭',
+  DEPRECATED: '已停用',
+};
+
+/** 供页面内联使用的输入框样式 —— 抽出来是因为登录/配置页都在用同一套。 */
+export const inputStyle = {
+  borderWidth: 1,
+  borderColor: colors.border,
+  borderRadius: 8,
+  paddingHorizontal: 12,
+  paddingVertical: 10,
+  backgroundColor: colors.surface,
+  color: colors.text,
+  fontSize: 15,
+};
 
 export const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.bg },

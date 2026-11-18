@@ -76,6 +76,19 @@ func TestRatePolicy_CoversEveryContractEndpoint(t *testing.T) {
 	}
 }
 
+func TestRatePolicy_UploadUsesItsOwnBoundedAction(t *testing.T) {
+	_, authDefaults := testRateDefaults()
+	table := ratePolicy(authDefaults)
+	policy := lookupRateRule(table, http.MethodPost, "/api/v1/resources/123e4567-e89b-12d3-a456-426614174000/upload")
+	if policy.Scope != ratelimit.ScopeWrite || policy.Action != actResourceUpload || policy.Limit != 6 || policy.Window != 10*time.Minute {
+		t.Fatalf("upload policy = %#v, want distinct 6/10m write action", policy)
+	}
+	other := lookupRateRule(table, http.MethodPost, "/api/v1/resources/123e4567-e89b-12d3-a456-426614174000/submit")
+	if other.Action != actResourceWrite || other.Action == policy.Action {
+		t.Fatalf("non-upload resource write shared the large-file bucket: %#v", other)
+	}
+}
+
 // 三个登录入口必须是**三个独立 action**。
 //
 // 共用一个的话，撞商户登录就能把管理员登录的额度一起吃掉 ——

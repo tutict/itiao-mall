@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"time"
 
@@ -16,6 +18,30 @@ import (
 	"github.com/oapi-codegen/runtime"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 )
+
+// Defines values for ManagedResourceScanStatus.
+const (
+	ManagedResourceScanStatusCLEAN    ManagedResourceScanStatus = "CLEAN"
+	ManagedResourceScanStatusERROR    ManagedResourceScanStatus = "ERROR"
+	ManagedResourceScanStatusINFECTED ManagedResourceScanStatus = "INFECTED"
+	ManagedResourceScanStatusPENDING  ManagedResourceScanStatus = "PENDING"
+)
+
+// Valid indicates whether the value is a known member of the ManagedResourceScanStatus enum.
+func (e ManagedResourceScanStatus) Valid() bool {
+	switch e {
+	case ManagedResourceScanStatusCLEAN:
+		return true
+	case ManagedResourceScanStatusERROR:
+		return true
+	case ManagedResourceScanStatusINFECTED:
+		return true
+	case ManagedResourceScanStatusPENDING:
+		return true
+	default:
+		return false
+	}
+}
 
 // Defines values for MerchantProfileStatus.
 const (
@@ -53,6 +79,63 @@ func (e MerchantReviewDecision) Valid() bool {
 	case MerchantReviewDecisionAPPROVED:
 		return true
 	case MerchantReviewDecisionREJECTED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleRuleState.
+const (
+	ModuleRuleStateDISABLED ModuleRuleState = "DISABLED"
+	ModuleRuleStateENABLED  ModuleRuleState = "ENABLED"
+)
+
+// Valid indicates whether the value is a known member of the ModuleRuleState enum.
+func (e ModuleRuleState) Valid() bool {
+	switch e {
+	case ModuleRuleStateDISABLED:
+		return true
+	case ModuleRuleStateENABLED:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleScope.
+const (
+	ModuleScopeMerchant ModuleScope = "merchant"
+	ModuleScopeUser     ModuleScope = "user"
+)
+
+// Valid indicates whether the value is a known member of the ModuleScope enum.
+func (e ModuleScope) Valid() bool {
+	switch e {
+	case ModuleScopeMerchant:
+		return true
+	case ModuleScopeUser:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ModuleStatus.
+const (
+	ModuleStatusDEPRECATED ModuleStatus = "DEPRECATED"
+	ModuleStatusDISABLED   ModuleStatus = "DISABLED"
+	ModuleStatusENABLED    ModuleStatus = "ENABLED"
+)
+
+// Valid indicates whether the value is a known member of the ModuleStatus enum.
+func (e ModuleStatus) Valid() bool {
+	switch e {
+	case ModuleStatusDEPRECATED:
+		return true
+	case ModuleStatusDISABLED:
+		return true
+	case ModuleStatusENABLED:
 		return true
 	default:
 		return false
@@ -215,6 +298,60 @@ func (e ProductSummaryStatus) Valid() bool {
 	}
 }
 
+// Defines values for ResourceStatus.
+const (
+	ResourceStatusDRAFT          ResourceStatus = "DRAFT"
+	ResourceStatusOFFSALE        ResourceStatus = "OFF_SALE"
+	ResourceStatusPENDINGREVIEW  ResourceStatus = "PENDING_REVIEW"
+	ResourceStatusPUBLISHED      ResourceStatus = "PUBLISHED"
+	ResourceStatusREADYFORREVIEW ResourceStatus = "READY_FOR_REVIEW"
+	ResourceStatusREJECTED       ResourceStatus = "REJECTED"
+	ResourceStatusSCANFAILED     ResourceStatus = "SCAN_FAILED"
+	ResourceStatusSCANNING       ResourceStatus = "SCANNING"
+)
+
+// Valid indicates whether the value is a known member of the ResourceStatus enum.
+func (e ResourceStatus) Valid() bool {
+	switch e {
+	case ResourceStatusDRAFT:
+		return true
+	case ResourceStatusOFFSALE:
+		return true
+	case ResourceStatusPENDINGREVIEW:
+		return true
+	case ResourceStatusPUBLISHED:
+		return true
+	case ResourceStatusREADYFORREVIEW:
+		return true
+	case ResourceStatusREJECTED:
+		return true
+	case ResourceStatusSCANFAILED:
+		return true
+	case ResourceStatusSCANNING:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ReviewResourceRequestDecision.
+const (
+	ReviewResourceRequestDecisionPUBLISHED ReviewResourceRequestDecision = "PUBLISHED"
+	ReviewResourceRequestDecisionREJECTED  ReviewResourceRequestDecision = "REJECTED"
+)
+
+// Valid indicates whether the value is a known member of the ReviewResourceRequestDecision enum.
+func (e ReviewResourceRequestDecision) Valid() bool {
+	switch e {
+	case ReviewResourceRequestDecisionPUBLISHED:
+		return true
+	case ReviewResourceRequestDecisionREJECTED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for UserRole.
 const (
 	UserRoleAdmin    UserRole = "admin"
@@ -281,10 +418,52 @@ type CreateOrderRequest struct {
 	Items []CreateOrderItem `json:"items"`
 }
 
+// CreateResourceRequest defines model for CreateResourceRequest.
+type CreateResourceRequest struct {
+	Category    *string `json:"category,omitempty"`
+	CoverUrl    *string `json:"cover_url,omitempty"`
+	Description *string `json:"description,omitempty"`
+	PriceCents  int64   `json:"price_cents"`
+	Title       string  `json:"title"`
+}
+
 // Health defines model for Health.
 type Health struct {
 	// Status Example: ok
 	Status string `json:"status"`
+}
+
+// ManagedResource defines model for ManagedResource.
+type ManagedResource struct {
+	Category         string                    `json:"category"`
+	CoverUrl         *string                   `json:"cover_url,omitempty"`
+	CreatedAt        *time.Time                `json:"created_at,omitempty"`
+	Description      *string                   `json:"description,omitempty"`
+	FileSizeBytes    int64                     `json:"file_size_bytes"`
+	Id               openapi_types.UUID        `json:"id"`
+	MerchantId       openapi_types.UUID        `json:"merchant_id"`
+	OriginalFilename string                    `json:"original_filename"`
+	PriceCents       int64                     `json:"price_cents"`
+	ProductId        openapi_types.UUID        `json:"product_id"`
+	RejectReason     *string                   `json:"reject_reason,omitempty"`
+	ScanError        *string                   `json:"scan_error,omitempty"`
+	ScanStatus       ManagedResourceScanStatus `json:"scan_status"`
+	ShopName         string                    `json:"shop_name"`
+	SkuId            openapi_types.UUID        `json:"sku_id"`
+	Status           ResourceStatus            `json:"status"`
+	Title            string                    `json:"title"`
+	Version          int                       `json:"version"`
+}
+
+// ManagedResourceScanStatus defines model for ManagedResource.ScanStatus.
+type ManagedResourceScanStatus string
+
+// ManagedResourcePage defines model for ManagedResourcePage.
+type ManagedResourcePage struct {
+	Items    []ManagedResource `json:"items"`
+	Page     int               `json:"page"`
+	PageSize int               `json:"page_size"`
+	Total    int               `json:"total"`
 }
 
 // MerchantProduct defines model for MerchantProduct.
@@ -443,6 +622,149 @@ type MockNotifyResult struct {
 	Status OrderStatus `json:"status"`
 }
 
+// ModuleAdminList defines model for ModuleAdminList.
+type ModuleAdminList struct {
+	Items []ModuleDetail `json:"items"`
+}
+
+// ModuleDetail 管理视角的单个模块（`PUT` 的响应）。
+type ModuleDetail struct {
+	Capability string `json:"capability"`
+
+	// Config 模块自定义配置，核心不解释其内容。
+	Config      *map[string]interface{} `json:"config,omitempty"`
+	DependsOn   *[]string               `json:"depends_on,omitempty"`
+	Description *string                 `json:"description,omitempty"`
+
+	// EnabledAt 最近一次被启用的时刻。关闭时不清空，便于复盘。
+	EnabledAt   *time.Time            `json:"enabled_at,omitempty"`
+	Features    []ModuleFeatureDetail `json:"features"`
+	InstalledAt *time.Time            `json:"installed_at,omitempty"`
+	Key         string                `json:"key"`
+	Name        string                `json:"name"`
+	RolloutPct  int                   `json:"rollout_pct"`
+
+	// RuleCount 分域规则条数。运营据此判断是否该改用灰度百分比。
+	RuleCount int `json:"rule_count"`
+
+	// Status 模块级状态。与 `modules.status` 的 CHECK 约束一一对应。
+	// - `ENABLED`：全量可见。
+	// - `DISABLED`：默认不可见，但可被灰度百分比或白名单放行。
+	// - `DEPRECATED`：已停止运营，数据保留；与 `DISABLED` 的行为差异仅在管理界面提示。
+	Status    ModuleStatus `json:"status"`
+	UpdatedAt *time.Time   `json:"updated_at,omitempty"`
+	Version   string       `json:"version"`
+}
+
+// ModuleEntry 前端入口。模块没有面向用户的入口时为 null。
+type ModuleEntry struct {
+	Icon *string `json:"icon,omitempty"`
+
+	// Label 入口显示名
+	Label string `json:"label"`
+
+	// Order 排序，小者在前
+	Order int `json:"order"`
+
+	// Route 路由路径，如 `/community`
+	Route string `json:"route"`
+}
+
+// ModuleFeatureDetail defines model for ModuleFeatureDetail.
+type ModuleFeatureDetail struct {
+	Description *string `json:"description,omitempty"`
+	Enabled     bool    `json:"enabled"`
+	Key         string  `json:"key"`
+	Name        string  `json:"name"`
+}
+
+// ModuleFeatureState 一个子特性开关的当前值。
+type ModuleFeatureState struct {
+	Enabled bool   `json:"enabled"`
+	Key     string `json:"key"`
+}
+
+// ModuleList defines model for ModuleList.
+type ModuleList struct {
+	Items []ModuleSummary `json:"items"`
+}
+
+// ModuleRule defines model for ModuleRule.
+type ModuleRule struct {
+	CreatedAt time.Time `json:"created_at"`
+	Id        int64     `json:"id"`
+	ModuleKey string    `json:"module_key"`
+	Note      *string   `json:"note,omitempty"`
+
+	// Scope 分域规则的作用对象。刻意**没有** `admin`：平台身份永远全可见，
+	// 否则"对 10% 用户灰度"会连管理员自己都看不到，这个功能就没法验收。
+	Scope ModuleScope `json:"scope"`
+
+	// State 规则是强制放行还是强制拦截。与 `module_rules.state` 的 CHECK 对应。
+	State     ModuleRuleState `json:"state"`
+	Subject   string          `json:"subject"`
+	UpdatedAt time.Time       `json:"updated_at"`
+}
+
+// ModuleRuleInput defines model for ModuleRuleInput.
+type ModuleRuleInput struct {
+	// Note 备注。批量导入几百条规则时，这是事后唯一能追溯"为什么"的地方。
+	Note *string `json:"note,omitempty"`
+
+	// Scope 分域规则的作用对象。刻意**没有** `admin`：平台身份永远全可见，
+	// 否则"对 10% 用户灰度"会连管理员自己都看不到，这个功能就没法验收。
+	Scope ModuleScope `json:"scope"`
+
+	// State 规则是强制放行还是强制拦截。与 `module_rules.state` 的 CHECK 对应。
+	State ModuleRuleState `json:"state"`
+
+	// Subject 作用对象 ID。`scope=user` 时是用户 ID；`scope=merchant` 时是
+	// 商户的用户 ID（商户在 users 表里，role=merchant）。
+	Subject string `json:"subject"`
+}
+
+// ModuleRuleList defines model for ModuleRuleList.
+type ModuleRuleList struct {
+	Items []ModuleRule `json:"items"`
+}
+
+// ModuleRuleState 规则是强制放行还是强制拦截。与 `module_rules.state` 的 CHECK 对应。
+type ModuleRuleState string
+
+// ModuleScope 分域规则的作用对象。刻意**没有** `admin`：平台身份永远全可见，
+// 否则"对 10% 用户灰度"会连管理员自己都看不到，这个功能就没法验收。
+type ModuleScope string
+
+// ModuleStatus 模块级状态。与 `modules.status` 的 CHECK 约束一一对应。
+// - `ENABLED`：全量可见。
+// - `DISABLED`：默认不可见，但可被灰度百分比或白名单放行。
+// - `DEPRECATED`：已停止运营，数据保留；与 `DISABLED` 的行为差异仅在管理界面提示。
+type ModuleStatus string
+
+// ModuleSummary 面向调用方的模块视图（`GET /api/v1/modules`）。
+type ModuleSummary struct {
+	// Capability 能力标识。同一 capability 同时只能有一个模块处于启用态。
+	Capability string `json:"capability"`
+
+	// Entry 前端入口。模块没有面向用户的入口时为 null。
+	Entry *ModuleEntry `json:"entry,omitempty"`
+
+	// Features 子特性开关的当前值，键为 feature key。
+	Features map[string]bool `json:"features"`
+	Key      string          `json:"key"`
+	Name     string          `json:"name"`
+
+	// RolloutPct 灰度百分比。仅当 status 非 ENABLED 时参与判定。
+	RolloutPct *int `json:"rollout_pct,omitempty"`
+
+	// Status 模块级状态。与 `modules.status` 的 CHECK 约束一一对应。
+	// - `ENABLED`：全量可见。
+	// - `DISABLED`：默认不可见，但可被灰度百分比或白名单放行。
+	// - `DEPRECATED`：已停止运营，数据保留；与 `DISABLED` 的行为差异仅在管理界面提示。
+	Status  ModuleStatus `json:"status"`
+	Version string       `json:"version"`
+}
+
 // Money 金额，单位为「分」
 type Money = int64
 
@@ -594,6 +916,69 @@ type RefreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+// ReplaceModuleRulesRequest defines model for ReplaceModuleRulesRequest.
+type ReplaceModuleRulesRequest struct {
+	// Rules 整体替换后的完整规则集。空数组表示清空。
+	Rules []ModuleRuleInput `json:"rules"`
+}
+
+// ResourceDetail defines model for ResourceDetail.
+type ResourceDetail = ResourceSummary
+
+// ResourceDownloadTicket defines model for ResourceDownloadTicket.
+type ResourceDownloadTicket struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Ticket    string    `json:"ticket"`
+	Url       string    `json:"url"`
+}
+
+// ResourceEntitlement defines model for ResourceEntitlement.
+type ResourceEntitlement struct {
+	Active     bool                `json:"active"`
+	GrantedAt  time.Time           `json:"granted_at"`
+	Id         openapi_types.UUID  `json:"id"`
+	OrderId    *openapi_types.UUID `json:"order_id,omitempty"`
+	Resource   *ResourceSummary    `json:"resource,omitempty"`
+	ResourceId openapi_types.UUID  `json:"resource_id"`
+	RevokedAt  *time.Time          `json:"revoked_at,omitempty"`
+}
+
+// ResourceEntitlementPage defines model for ResourceEntitlementPage.
+type ResourceEntitlementPage struct {
+	Items    []ResourceEntitlement `json:"items"`
+	Page     int                   `json:"page"`
+	PageSize int                   `json:"page_size"`
+	Total    int                   `json:"total"`
+}
+
+// ResourcePage defines model for ResourcePage.
+type ResourcePage struct {
+	Items    []ResourceSummary `json:"items"`
+	Page     int               `json:"page"`
+	PageSize int               `json:"page_size"`
+	Total    int               `json:"total"`
+}
+
+// ResourceStatus defines model for ResourceStatus.
+type ResourceStatus string
+
+// ResourceSummary defines model for ResourceSummary.
+type ResourceSummary struct {
+	Category         string             `json:"category"`
+	CoverUrl         *string            `json:"cover_url,omitempty"`
+	CreatedAt        *time.Time         `json:"created_at,omitempty"`
+	Description      *string            `json:"description,omitempty"`
+	FileSizeBytes    int64              `json:"file_size_bytes"`
+	Id               openapi_types.UUID `json:"id"`
+	OriginalFilename string             `json:"original_filename"`
+	PriceCents       int64              `json:"price_cents"`
+	ProductId        openapi_types.UUID `json:"product_id"`
+	ShopName         string             `json:"shop_name"`
+	SkuId            openapi_types.UUID `json:"sku_id"`
+	Status           ResourceStatus     `json:"status"`
+	Title            string             `json:"title"`
+}
+
 // ReviewProduct defines model for ReviewProduct.
 type ReviewProduct struct {
 	Category    *string            `json:"category,omitempty"`
@@ -639,6 +1024,16 @@ type ReviewProductPage struct {
 	Total    int             `json:"total"`
 }
 
+// ReviewResourceRequest defines model for ReviewResourceRequest.
+type ReviewResourceRequest struct {
+	Decision     ReviewResourceRequestDecision `json:"decision"`
+	RejectReason *string                       `json:"reject_reason,omitempty"`
+	Version      int                           `json:"version"`
+}
+
+// ReviewResourceRequestDecision defines model for ReviewResourceRequest.Decision.
+type ReviewResourceRequestDecision string
+
 // Sku defines model for Sku.
 type Sku struct {
 	Id   openapi_types.UUID `json:"id"`
@@ -648,6 +1043,35 @@ type Sku struct {
 	PriceCents Money              `json:"price_cents"`
 	ProductId  openapi_types.UUID `json:"product_id"`
 	Stock      int                `json:"stock"`
+}
+
+// UpdateModuleRequest 全部字段可选，只传要改的项。
+// `status` 与 `rollout_pct` 同时传时以 `status` 为准（全量启用会忽略灰度）。
+type UpdateModuleRequest struct {
+	// Config 由模块自己的 ValidateConfig 校验，核心只存储。
+	Config *map[string]interface{} `json:"config,omitempty"`
+
+	// Features 要修改的子特性。未列出的保持不变。
+	Features *[]struct {
+		Enabled bool   `json:"enabled"`
+		Key     string `json:"key"`
+	} `json:"features,omitempty"`
+	RolloutPct *int `json:"rollout_pct,omitempty"`
+
+	// Status 模块级状态。与 `modules.status` 的 CHECK 约束一一对应。
+	// - `ENABLED`：全量可见。
+	// - `DISABLED`：默认不可见，但可被灰度百分比或白名单放行。
+	// - `DEPRECATED`：已停止运营，数据保留；与 `DISABLED` 的行为差异仅在管理界面提示。
+	Status *ModuleStatus `json:"status,omitempty"`
+}
+
+// UpdateResourceRequest defines model for UpdateResourceRequest.
+type UpdateResourceRequest struct {
+	Category    *string `json:"category,omitempty"`
+	CoverUrl    *string `json:"cover_url,omitempty"`
+	Description *string `json:"description,omitempty"`
+	PriceCents  int64   `json:"price_cents"`
+	Title       string  `json:"title"`
 }
 
 // User defines model for User.
@@ -673,6 +1097,9 @@ type WechatLoginRequest struct {
 
 // MerchantId defines model for MerchantId.
 type MerchantId = openapi_types.UUID
+
+// ModuleKey defines model for ModuleKey.
+type ModuleKey = string
 
 // OrderId defines model for OrderId.
 type OrderId = openapi_types.UUID
@@ -728,8 +1155,57 @@ type ListProductsParams struct {
 	PageSize *int    `form:"page_size,omitempty" json:"page_size,omitempty"`
 }
 
+// ListResourcesParams defines parameters for ListResources.
+type ListResourcesParams struct {
+	Q        *string `form:"q,omitempty" json:"q,omitempty"`
+	Category *string `form:"category,omitempty" json:"category,omitempty"`
+	Page     *int    `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int    `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
+// DownloadResourceWithTicketParams defines parameters for DownloadResourceWithTicket.
+type DownloadResourceWithTicketParams struct {
+	XDownloadTicket string `json:"X-Download-Ticket"`
+}
+
+// ListMyResourceEntitlementsParams defines parameters for ListMyResourceEntitlements.
+type ListMyResourceEntitlementsParams struct {
+	Page     *int `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
+// ListMyResourcesParams defines parameters for ListMyResources.
+type ListMyResourcesParams struct {
+	Status   *ResourceStatus `form:"status,omitempty" json:"status,omitempty"`
+	Page     *int            `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int            `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
+// ListResourcesForReviewParams defines parameters for ListResourcesForReview.
+type ListResourcesForReviewParams struct {
+	Status   *ResourceStatus `form:"status,omitempty" json:"status,omitempty"`
+	Page     *int            `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int            `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
+// PurchaseResourceParams defines parameters for PurchaseResource.
+type PurchaseResourceParams struct {
+	IdempotencyKey string `json:"Idempotency-Key"`
+}
+
+// UploadResourceFileMultipartBody defines parameters for UploadResourceFile.
+type UploadResourceFileMultipartBody struct {
+	File openapi_types.File `json:"file"`
+}
+
 // ReviewMerchantJSONRequestBody defines body for ReviewMerchant for application/json ContentType.
 type ReviewMerchantJSONRequestBody = MerchantReviewRequest
+
+// UpdateModuleJSONRequestBody defines body for UpdateModule for application/json ContentType.
+type UpdateModuleJSONRequestBody = UpdateModuleRequest
+
+// ReplaceModuleRulesJSONRequestBody defines body for ReplaceModuleRules for application/json ContentType.
+type ReplaceModuleRulesJSONRequestBody = ReplaceModuleRulesRequest
 
 // ReviewProductJSONRequestBody defines body for ReviewProduct for application/json ContentType.
 type ReviewProductJSONRequestBody = ProductReviewRequest
@@ -770,6 +1246,18 @@ type CreateOrderJSONRequestBody = CreateOrderRequest
 // MockPayNotifyJSONRequestBody defines body for MockPayNotify for application/json ContentType.
 type MockPayNotifyJSONRequestBody = MockNotifyRequest
 
+// CreateResourceJSONRequestBody defines body for CreateResource for application/json ContentType.
+type CreateResourceJSONRequestBody = CreateResourceRequest
+
+// UpdateResourceJSONRequestBody defines body for UpdateResource for application/json ContentType.
+type UpdateResourceJSONRequestBody = UpdateResourceRequest
+
+// ReviewResourceJSONRequestBody defines body for ReviewResource for application/json ContentType.
+type ReviewResourceJSONRequestBody = ReviewResourceRequest
+
+// UploadResourceFileMultipartRequestBody defines body for UploadResourceFile for multipart/form-data ContentType.
+type UploadResourceFileMultipartRequestBody UploadResourceFileMultipartBody
+
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
 	// ListMerchants 商户入驻审核队列
@@ -778,6 +1266,18 @@ type ServerInterface interface {
 	// ReviewMerchant 审核商户入驻
 	// (POST /api/v1/admin/merchants/{merchantId}/review)
 	ReviewMerchant(w http.ResponseWriter, r *http.Request, merchantId MerchantId)
+	// ListAllModules 全部模块（含未启用）
+	// (GET /api/v1/admin/modules)
+	ListAllModules(w http.ResponseWriter, r *http.Request)
+	// UpdateModule 启用/关闭模块、调灰度、改配置
+	// (PUT /api/v1/admin/modules/{moduleKey})
+	UpdateModule(w http.ResponseWriter, r *http.Request, moduleKey ModuleKey)
+	// ListModuleRules 模块的分域规则列表
+	// (GET /api/v1/admin/modules/{moduleKey}/rules)
+	ListModuleRules(w http.ResponseWriter, r *http.Request, moduleKey ModuleKey)
+	// ReplaceModuleRules 整体替换模块的分域规则
+	// (PUT /api/v1/admin/modules/{moduleKey}/rules)
+	ReplaceModuleRules(w http.ResponseWriter, r *http.Request, moduleKey ModuleKey)
 	// ListProductsForReview 商品审核队列
 	// (GET /api/v1/admin/products)
 	ListProductsForReview(w http.ResponseWriter, r *http.Request, params ListProductsForReviewParams)
@@ -850,6 +1350,9 @@ type ServerInterface interface {
 	// UpdateMerchantProfile 更新入驻资料 / 被驳回后重新提交
 	// (PUT /api/v1/merchant/profile)
 	UpdateMerchantProfile(w http.ResponseWriter, r *http.Request)
+	// ListVisibleModules 当前调用方可见的模块
+	// (GET /api/v1/modules)
+	ListVisibleModules(w http.ResponseWriter, r *http.Request)
 	// ListOrders 我的订单列表
 	// (GET /api/v1/orders)
 	ListOrders(w http.ResponseWriter, r *http.Request, params ListOrdersParams)
@@ -871,6 +1374,57 @@ type ServerInterface interface {
 	// GetProduct 商品详情（含 SKU）
 	// (GET /api/v1/products/{productId})
 	GetProduct(w http.ResponseWriter, r *http.Request, productId ProductId)
+	// ListResources 浏览已发布资源
+	// (GET /api/v1/resources)
+	ListResources(w http.ResponseWriter, r *http.Request, params ListResourcesParams)
+	// CreateResource 创建数字资源草稿
+	// (POST /api/v1/resources)
+	CreateResource(w http.ResponseWriter, r *http.Request)
+	// DownloadResourceWithTicket 兑换一次性下载票据并流式输出文件
+	// (GET /api/v1/resources/download)
+	DownloadResourceWithTicket(w http.ResponseWriter, r *http.Request, params DownloadResourceWithTicketParams)
+	// ListMyResourceEntitlements 我的资源下载权益
+	// (GET /api/v1/resources/entitlements)
+	ListMyResourceEntitlements(w http.ResponseWriter, r *http.Request, params ListMyResourceEntitlementsParams)
+	// ListMyResources 商户自己的资源
+	// (GET /api/v1/resources/mine)
+	ListMyResources(w http.ResponseWriter, r *http.Request, params ListMyResourcesParams)
+	// ListResourcesForReview 平台资源审核队列
+	// (GET /api/v1/resources/review-queue)
+	ListResourcesForReview(w http.ResponseWriter, r *http.Request, params ListResourcesForReviewParams)
+	// GetResource 查看已发布资源详情
+	// (GET /api/v1/resources/{resourceId})
+	GetResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
+	// UpdateResource 更新资源草稿元数据
+	// (PUT /api/v1/resources/{resourceId})
+	UpdateResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
+	// ClaimFreeResource 幂等领取免费资源
+	// (POST /api/v1/resources/{resourceId}/claim)
+	ClaimFreeResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
+	// CreateResourceDownloadTicket 创建短时单次下载票据
+	// (POST /api/v1/resources/{resourceId}/download-ticket)
+	CreateResourceDownloadTicket(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
+	// OffShelfResource 商户下架资源
+	// (POST /api/v1/resources/{resourceId}/off-shelf)
+	OffShelfResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
+	// OnShelfResource 重新上架已审核资源
+	// (POST /api/v1/resources/{resourceId}/on-shelf)
+	OnShelfResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
+	// PurchaseResource 为付费资源创建独立订单
+	// (POST /api/v1/resources/{resourceId}/purchase)
+	PurchaseResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID, params PurchaseResourceParams)
+	// ReviewResource 管理员审核资源
+	// (POST /api/v1/resources/{resourceId}/review)
+	ReviewResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
+	// SubmitResource 提交扫描通过的资源审核
+	// (POST /api/v1/resources/{resourceId}/submit)
+	SubmitResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
+	// UploadResourceFile 流式上传资源包
+	// (POST /api/v1/resources/{resourceId}/upload)
+	UploadResourceFile(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
+	// WithdrawResource 撤回待审核资源
+	// (POST /api/v1/resources/{resourceId}/withdraw)
+	WithdrawResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID)
 	// Healthz 存活探针
 	// (GET /healthz)
 	Healthz(w http.ResponseWriter, r *http.Request)
@@ -889,6 +1443,30 @@ func (_ Unimplemented) ListMerchants(w http.ResponseWriter, r *http.Request, par
 // ReviewMerchant 审核商户入驻
 // (POST /api/v1/admin/merchants/{merchantId}/review)
 func (_ Unimplemented) ReviewMerchant(w http.ResponseWriter, r *http.Request, merchantId MerchantId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAllModules 全部模块（含未启用）
+// (GET /api/v1/admin/modules)
+func (_ Unimplemented) ListAllModules(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateModule 启用/关闭模块、调灰度、改配置
+// (PUT /api/v1/admin/modules/{moduleKey})
+func (_ Unimplemented) UpdateModule(w http.ResponseWriter, r *http.Request, moduleKey ModuleKey) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListModuleRules 模块的分域规则列表
+// (GET /api/v1/admin/modules/{moduleKey}/rules)
+func (_ Unimplemented) ListModuleRules(w http.ResponseWriter, r *http.Request, moduleKey ModuleKey) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReplaceModuleRules 整体替换模块的分域规则
+// (PUT /api/v1/admin/modules/{moduleKey}/rules)
+func (_ Unimplemented) ReplaceModuleRules(w http.ResponseWriter, r *http.Request, moduleKey ModuleKey) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1036,6 +1614,12 @@ func (_ Unimplemented) UpdateMerchantProfile(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListVisibleModules 当前调用方可见的模块
+// (GET /api/v1/modules)
+func (_ Unimplemented) ListVisibleModules(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListOrders 我的订单列表
 // (GET /api/v1/orders)
 func (_ Unimplemented) ListOrders(w http.ResponseWriter, r *http.Request, params ListOrdersParams) {
@@ -1075,6 +1659,108 @@ func (_ Unimplemented) ListProducts(w http.ResponseWriter, r *http.Request, para
 // GetProduct 商品详情（含 SKU）
 // (GET /api/v1/products/{productId})
 func (_ Unimplemented) GetProduct(w http.ResponseWriter, r *http.Request, productId ProductId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListResources 浏览已发布资源
+// (GET /api/v1/resources)
+func (_ Unimplemented) ListResources(w http.ResponseWriter, r *http.Request, params ListResourcesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateResource 创建数字资源草稿
+// (POST /api/v1/resources)
+func (_ Unimplemented) CreateResource(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DownloadResourceWithTicket 兑换一次性下载票据并流式输出文件
+// (GET /api/v1/resources/download)
+func (_ Unimplemented) DownloadResourceWithTicket(w http.ResponseWriter, r *http.Request, params DownloadResourceWithTicketParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMyResourceEntitlements 我的资源下载权益
+// (GET /api/v1/resources/entitlements)
+func (_ Unimplemented) ListMyResourceEntitlements(w http.ResponseWriter, r *http.Request, params ListMyResourceEntitlementsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMyResources 商户自己的资源
+// (GET /api/v1/resources/mine)
+func (_ Unimplemented) ListMyResources(w http.ResponseWriter, r *http.Request, params ListMyResourcesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListResourcesForReview 平台资源审核队列
+// (GET /api/v1/resources/review-queue)
+func (_ Unimplemented) ListResourcesForReview(w http.ResponseWriter, r *http.Request, params ListResourcesForReviewParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetResource 查看已发布资源详情
+// (GET /api/v1/resources/{resourceId})
+func (_ Unimplemented) GetResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateResource 更新资源草稿元数据
+// (PUT /api/v1/resources/{resourceId})
+func (_ Unimplemented) UpdateResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ClaimFreeResource 幂等领取免费资源
+// (POST /api/v1/resources/{resourceId}/claim)
+func (_ Unimplemented) ClaimFreeResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateResourceDownloadTicket 创建短时单次下载票据
+// (POST /api/v1/resources/{resourceId}/download-ticket)
+func (_ Unimplemented) CreateResourceDownloadTicket(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// OffShelfResource 商户下架资源
+// (POST /api/v1/resources/{resourceId}/off-shelf)
+func (_ Unimplemented) OffShelfResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// OnShelfResource 重新上架已审核资源
+// (POST /api/v1/resources/{resourceId}/on-shelf)
+func (_ Unimplemented) OnShelfResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// PurchaseResource 为付费资源创建独立订单
+// (POST /api/v1/resources/{resourceId}/purchase)
+func (_ Unimplemented) PurchaseResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID, params PurchaseResourceParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReviewResource 管理员审核资源
+// (POST /api/v1/resources/{resourceId}/review)
+func (_ Unimplemented) ReviewResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SubmitResource 提交扫描通过的资源审核
+// (POST /api/v1/resources/{resourceId}/submit)
+func (_ Unimplemented) SubmitResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UploadResourceFile 流式上传资源包
+// (POST /api/v1/resources/{resourceId}/upload)
+func (_ Unimplemented) UploadResourceFile(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// WithdrawResource 撤回待审核资源
+// (POST /api/v1/resources/{resourceId}/withdraw)
+func (_ Unimplemented) WithdrawResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1169,6 +1855,98 @@ func (siw *ServerInterfaceWrapper) ReviewMerchant(w http.ResponseWriter, r *http
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.ReviewMerchant(w, r, merchantId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListAllModules operation middleware
+func (siw *ServerInterfaceWrapper) ListAllModules(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAllModules(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateModule operation middleware
+func (siw *ServerInterfaceWrapper) UpdateModule(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "moduleKey" -------------
+	var moduleKey ModuleKey
+
+	err = runtime.BindStyledParameterWithOptions("simple", "moduleKey", chi.URLParam(r, "moduleKey"), &moduleKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "moduleKey", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateModule(w, r, moduleKey)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListModuleRules operation middleware
+func (siw *ServerInterfaceWrapper) ListModuleRules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "moduleKey" -------------
+	var moduleKey ModuleKey
+
+	err = runtime.BindStyledParameterWithOptions("simple", "moduleKey", chi.URLParam(r, "moduleKey"), &moduleKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "moduleKey", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListModuleRules(w, r, moduleKey)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReplaceModuleRules operation middleware
+func (siw *ServerInterfaceWrapper) ReplaceModuleRules(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "moduleKey" -------------
+	var moduleKey ModuleKey
+
+	err = runtime.BindStyledParameterWithOptions("simple", "moduleKey", chi.URLParam(r, "moduleKey"), &moduleKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "moduleKey", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReplaceModuleRules(w, r, moduleKey)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -1736,6 +2514,20 @@ func (siw *ServerInterfaceWrapper) UpdateMerchantProfile(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// ListVisibleModules operation middleware
+func (siw *ServerInterfaceWrapper) ListVisibleModules(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListVisibleModules(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListOrders operation middleware
 func (siw *ServerInterfaceWrapper) ListOrders(w http.ResponseWriter, r *http.Request) {
 
@@ -2000,6 +2792,615 @@ func (siw *ServerInterfaceWrapper) GetProduct(w http.ResponseWriter, r *http.Req
 	handler.ServeHTTP(w, r)
 }
 
+// ListResources operation middleware
+func (siw *ServerInterfaceWrapper) ListResources(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListResourcesParams
+
+	// ------------- Optional query parameter "q" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "q", r.URL.Query(), &params.Q, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "q"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "q", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "category" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "category", r.URL.Query(), &params.Category, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "category"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "category", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page_size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page_size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListResources(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateResource operation middleware
+func (siw *ServerInterfaceWrapper) CreateResource(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateResource(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DownloadResourceWithTicket operation middleware
+func (siw *ServerInterfaceWrapper) DownloadResourceWithTicket(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params DownloadResourceWithTicketParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "X-Download-Ticket" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Download-Ticket")]; found {
+		var XDownloadTicket string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Download-Ticket", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Download-Ticket", valueList[0], &XDownloadTicket, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Download-Ticket", Err: err})
+			return
+		}
+
+		params.XDownloadTicket = XDownloadTicket
+
+	} else {
+		err := fmt.Errorf("Header parameter X-Download-Ticket is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "X-Download-Ticket", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DownloadResourceWithTicket(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMyResourceEntitlements operation middleware
+func (siw *ServerInterfaceWrapper) ListMyResourceEntitlements(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMyResourceEntitlementsParams
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page_size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page_size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMyResourceEntitlements(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMyResources operation middleware
+func (siw *ServerInterfaceWrapper) ListMyResources(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMyResourcesParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page_size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page_size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMyResources(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListResourcesForReview operation middleware
+func (siw *ServerInterfaceWrapper) ListResourcesForReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListResourcesForReviewParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page_size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page_size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListResourcesForReview(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetResource operation middleware
+func (siw *ServerInterfaceWrapper) GetResource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetResource(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateResource operation middleware
+func (siw *ServerInterfaceWrapper) UpdateResource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateResource(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ClaimFreeResource operation middleware
+func (siw *ServerInterfaceWrapper) ClaimFreeResource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ClaimFreeResource(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateResourceDownloadTicket operation middleware
+func (siw *ServerInterfaceWrapper) CreateResourceDownloadTicket(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateResourceDownloadTicket(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OffShelfResource operation middleware
+func (siw *ServerInterfaceWrapper) OffShelfResource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OffShelfResource(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// OnShelfResource operation middleware
+func (siw *ServerInterfaceWrapper) OnShelfResource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.OnShelfResource(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// PurchaseResource operation middleware
+func (siw *ServerInterfaceWrapper) PurchaseResource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params PurchaseResourceParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey string
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.PurchaseResource(w, r, resourceId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReviewResource operation middleware
+func (siw *ServerInterfaceWrapper) ReviewResource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReviewResource(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SubmitResource operation middleware
+func (siw *ServerInterfaceWrapper) SubmitResource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SubmitResource(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UploadResourceFile operation middleware
+func (siw *ServerInterfaceWrapper) UploadResourceFile(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UploadResourceFile(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// WithdrawResource operation middleware
+func (siw *ServerInterfaceWrapper) WithdrawResource(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "resourceId" -------------
+	var resourceId openapi_types.UUID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "resourceId", chi.URLParam(r, "resourceId"), &resourceId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "resourceId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.WithdrawResource(w, r, resourceId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // Healthz operation middleware
 func (siw *ServerInterfaceWrapper) Healthz(w http.ResponseWriter, r *http.Request) {
 
@@ -2229,6 +3630,72 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/admin/products/{productId}", wrapper.GetProductForReview)
 	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/modules", wrapper.ListVisibleModules)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/admin/modules", wrapper.ListAllModules)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/admin/modules/{moduleKey}", wrapper.UpdateModule)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/admin/modules/{moduleKey}/rules", wrapper.ListModuleRules)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/admin/modules/{moduleKey}/rules", wrapper.ReplaceModuleRules)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/resources", wrapper.ListResources)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources", wrapper.CreateResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/resources/mine", wrapper.ListMyResources)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/resources/entitlements", wrapper.ListMyResourceEntitlements)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/resources/review-queue", wrapper.ListResourcesForReview)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/resources/{resourceId}", wrapper.GetResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/resources/{resourceId}", wrapper.UpdateResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources/{resourceId}/upload", wrapper.UploadResourceFile)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources/{resourceId}/submit", wrapper.SubmitResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources/{resourceId}/withdraw", wrapper.WithdrawResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources/{resourceId}/off-shelf", wrapper.OffShelfResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources/{resourceId}/on-shelf", wrapper.OnShelfResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources/{resourceId}/review", wrapper.ReviewResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources/{resourceId}/claim", wrapper.ClaimFreeResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources/{resourceId}/purchase", wrapper.PurchaseResource)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/resources/{resourceId}/download-ticket", wrapper.CreateResourceDownloadTicket)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/resources/download", wrapper.DownloadResourceWithTicket)
+	})
 
 	return r
 }
@@ -2303,6 +3770,163 @@ type ReviewMerchantdefaultJSONResponse struct {
 }
 
 func (response ReviewMerchantdefaultJSONResponse) VisitReviewMerchantResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAllModulesRequestObject struct {
+}
+
+type ListAllModulesResponseObject interface {
+	VisitListAllModulesResponse(w http.ResponseWriter) error
+}
+
+type ListAllModules200JSONResponse ModuleAdminList
+
+func (response ListAllModules200JSONResponse) VisitListAllModulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAllModulesdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListAllModulesdefaultJSONResponse) VisitListAllModulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateModuleRequestObject struct {
+	ModuleKey ModuleKey `json:"moduleKey"`
+	Body      *UpdateModuleJSONRequestBody
+}
+
+type UpdateModuleResponseObject interface {
+	VisitUpdateModuleResponse(w http.ResponseWriter) error
+}
+
+type UpdateModule200JSONResponse ModuleDetail
+
+func (response UpdateModule200JSONResponse) VisitUpdateModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateModuledefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateModuledefaultJSONResponse) VisitUpdateModuleResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModuleRulesRequestObject struct {
+	ModuleKey ModuleKey `json:"moduleKey"`
+}
+
+type ListModuleRulesResponseObject interface {
+	VisitListModuleRulesResponse(w http.ResponseWriter) error
+}
+
+type ListModuleRules200JSONResponse ModuleRuleList
+
+func (response ListModuleRules200JSONResponse) VisitListModuleRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListModuleRulesdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListModuleRulesdefaultJSONResponse) VisitListModuleRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplaceModuleRulesRequestObject struct {
+	ModuleKey ModuleKey `json:"moduleKey"`
+	Body      *ReplaceModuleRulesJSONRequestBody
+}
+
+type ReplaceModuleRulesResponseObject interface {
+	VisitReplaceModuleRulesResponse(w http.ResponseWriter) error
+}
+
+type ReplaceModuleRules200JSONResponse ModuleRuleList
+
+func (response ReplaceModuleRules200JSONResponse) VisitReplaceModuleRulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReplaceModuleRulesdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ReplaceModuleRulesdefaultJSONResponse) VisitReplaceModuleRulesResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -3238,6 +4862,44 @@ func (response UpdateMerchantProfiledefaultJSONResponse) VisitUpdateMerchantProf
 	return err
 }
 
+type ListVisibleModulesRequestObject struct {
+}
+
+type ListVisibleModulesResponseObject interface {
+	VisitListVisibleModulesResponse(w http.ResponseWriter) error
+}
+
+type ListVisibleModules200JSONResponse ModuleList
+
+func (response ListVisibleModules200JSONResponse) VisitListVisibleModulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListVisibleModulesdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListVisibleModulesdefaultJSONResponse) VisitListVisibleModulesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListOrdersRequestObject struct {
 	Params ListOrdersParams
 }
@@ -3512,6 +5174,679 @@ func (response GetProductdefaultJSONResponse) VisitGetProductResponse(w http.Res
 	return err
 }
 
+type ListResourcesRequestObject struct {
+	Params ListResourcesParams
+}
+
+type ListResourcesResponseObject interface {
+	VisitListResourcesResponse(w http.ResponseWriter) error
+}
+
+type ListResources200JSONResponse ResourcePage
+
+func (response ListResources200JSONResponse) VisitListResourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListResourcesdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListResourcesdefaultJSONResponse) VisitListResourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateResourceRequestObject struct {
+	Body *CreateResourceJSONRequestBody
+}
+
+type CreateResourceResponseObject interface {
+	VisitCreateResourceResponse(w http.ResponseWriter) error
+}
+
+type CreateResource201JSONResponse ManagedResource
+
+func (response CreateResource201JSONResponse) VisitCreateResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateResourcedefaultJSONResponse) VisitCreateResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DownloadResourceWithTicketRequestObject struct {
+	Params DownloadResourceWithTicketParams
+}
+
+type DownloadResourceWithTicketResponseObject interface {
+	VisitDownloadResourceWithTicketResponse(w http.ResponseWriter) error
+}
+
+type DownloadResourceWithTicket200ApplicationoctetStreamResponse struct {
+	Body          io.Reader
+	ContentLength int64
+}
+
+func (response DownloadResourceWithTicket200ApplicationoctetStreamResponse) VisitDownloadResourceWithTicketResponse(w http.ResponseWriter) error {
+
+	w.Header().Set("Content-Type", "application/octet-stream")
+	if response.ContentLength != 0 {
+		w.Header().Set("Content-Length", fmt.Sprint(response.ContentLength))
+	}
+	w.WriteHeader(200)
+
+	if closer, ok := response.Body.(io.ReadCloser); ok {
+		defer closer.Close()
+	}
+	_, err := io.Copy(w, response.Body)
+	return err
+}
+
+type DownloadResourceWithTicketdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DownloadResourceWithTicketdefaultJSONResponse) VisitDownloadResourceWithTicketResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyResourceEntitlementsRequestObject struct {
+	Params ListMyResourceEntitlementsParams
+}
+
+type ListMyResourceEntitlementsResponseObject interface {
+	VisitListMyResourceEntitlementsResponse(w http.ResponseWriter) error
+}
+
+type ListMyResourceEntitlements200JSONResponse ResourceEntitlementPage
+
+func (response ListMyResourceEntitlements200JSONResponse) VisitListMyResourceEntitlementsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyResourceEntitlementsdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListMyResourceEntitlementsdefaultJSONResponse) VisitListMyResourceEntitlementsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyResourcesRequestObject struct {
+	Params ListMyResourcesParams
+}
+
+type ListMyResourcesResponseObject interface {
+	VisitListMyResourcesResponse(w http.ResponseWriter) error
+}
+
+type ListMyResources200JSONResponse ManagedResourcePage
+
+func (response ListMyResources200JSONResponse) VisitListMyResourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMyResourcesdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListMyResourcesdefaultJSONResponse) VisitListMyResourcesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListResourcesForReviewRequestObject struct {
+	Params ListResourcesForReviewParams
+}
+
+type ListResourcesForReviewResponseObject interface {
+	VisitListResourcesForReviewResponse(w http.ResponseWriter) error
+}
+
+type ListResourcesForReview200JSONResponse ManagedResourcePage
+
+func (response ListResourcesForReview200JSONResponse) VisitListResourcesForReviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListResourcesForReviewdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListResourcesForReviewdefaultJSONResponse) VisitListResourcesForReviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetResourceRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+}
+
+type GetResourceResponseObject interface {
+	VisitGetResourceResponse(w http.ResponseWriter) error
+}
+
+type GetResource200JSONResponse ResourceDetail
+
+func (response GetResource200JSONResponse) VisitGetResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetResourcedefaultJSONResponse) VisitGetResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateResourceRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+	Body       *UpdateResourceJSONRequestBody
+}
+
+type UpdateResourceResponseObject interface {
+	VisitUpdateResourceResponse(w http.ResponseWriter) error
+}
+
+type UpdateResource200JSONResponse ManagedResource
+
+func (response UpdateResource200JSONResponse) VisitUpdateResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateResourcedefaultJSONResponse) VisitUpdateResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimFreeResourceRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+}
+
+type ClaimFreeResourceResponseObject interface {
+	VisitClaimFreeResourceResponse(w http.ResponseWriter) error
+}
+
+type ClaimFreeResource200JSONResponse ResourceEntitlement
+
+func (response ClaimFreeResource200JSONResponse) VisitClaimFreeResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ClaimFreeResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ClaimFreeResourcedefaultJSONResponse) VisitClaimFreeResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateResourceDownloadTicketRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+}
+
+type CreateResourceDownloadTicketResponseObject interface {
+	VisitCreateResourceDownloadTicketResponse(w http.ResponseWriter) error
+}
+
+type CreateResourceDownloadTicket201JSONResponse ResourceDownloadTicket
+
+func (response CreateResourceDownloadTicket201JSONResponse) VisitCreateResourceDownloadTicketResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateResourceDownloadTicketdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateResourceDownloadTicketdefaultJSONResponse) VisitCreateResourceDownloadTicketResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OffShelfResourceRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+}
+
+type OffShelfResourceResponseObject interface {
+	VisitOffShelfResourceResponse(w http.ResponseWriter) error
+}
+
+type OffShelfResource200JSONResponse ManagedResource
+
+func (response OffShelfResource200JSONResponse) VisitOffShelfResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OffShelfResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response OffShelfResourcedefaultJSONResponse) VisitOffShelfResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnShelfResourceRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+}
+
+type OnShelfResourceResponseObject interface {
+	VisitOnShelfResourceResponse(w http.ResponseWriter) error
+}
+
+type OnShelfResource200JSONResponse ManagedResource
+
+func (response OnShelfResource200JSONResponse) VisitOnShelfResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type OnShelfResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response OnShelfResourcedefaultJSONResponse) VisitOnShelfResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PurchaseResourceRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+	Params     PurchaseResourceParams
+}
+
+type PurchaseResourceResponseObject interface {
+	VisitPurchaseResourceResponse(w http.ResponseWriter) error
+}
+
+type PurchaseResource201JSONResponse Order
+
+func (response PurchaseResource201JSONResponse) VisitPurchaseResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PurchaseResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response PurchaseResourcedefaultJSONResponse) VisitPurchaseResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReviewResourceRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+	Body       *ReviewResourceJSONRequestBody
+}
+
+type ReviewResourceResponseObject interface {
+	VisitReviewResourceResponse(w http.ResponseWriter) error
+}
+
+type ReviewResource200JSONResponse ManagedResource
+
+func (response ReviewResource200JSONResponse) VisitReviewResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReviewResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ReviewResourcedefaultJSONResponse) VisitReviewResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitResourceRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+}
+
+type SubmitResourceResponseObject interface {
+	VisitSubmitResourceResponse(w http.ResponseWriter) error
+}
+
+type SubmitResource200JSONResponse ManagedResource
+
+func (response SubmitResource200JSONResponse) VisitSubmitResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SubmitResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SubmitResourcedefaultJSONResponse) VisitSubmitResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadResourceFileRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+	Body       *multipart.Reader
+}
+
+type UploadResourceFileResponseObject interface {
+	VisitUploadResourceFileResponse(w http.ResponseWriter) error
+}
+
+type UploadResourceFile202JSONResponse ManagedResource
+
+func (response UploadResourceFile202JSONResponse) VisitUploadResourceFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(202)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UploadResourceFiledefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UploadResourceFiledefaultJSONResponse) VisitUploadResourceFileResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawResourceRequestObject struct {
+	ResourceId openapi_types.UUID `json:"resourceId"`
+}
+
+type WithdrawResourceResponseObject interface {
+	VisitWithdrawResourceResponse(w http.ResponseWriter) error
+}
+
+type WithdrawResource200JSONResponse ManagedResource
+
+func (response WithdrawResource200JSONResponse) VisitWithdrawResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type WithdrawResourcedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response WithdrawResourcedefaultJSONResponse) VisitWithdrawResourceResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type HealthzRequestObject struct {
 }
 
@@ -3558,6 +5893,18 @@ type StrictServerInterface interface {
 	// ReviewMerchant 审核商户入驻
 	// (POST /api/v1/admin/merchants/{merchantId}/review)
 	ReviewMerchant(ctx context.Context, request ReviewMerchantRequestObject) (ReviewMerchantResponseObject, error)
+	// ListAllModules 全部模块（含未启用）
+	// (GET /api/v1/admin/modules)
+	ListAllModules(ctx context.Context, request ListAllModulesRequestObject) (ListAllModulesResponseObject, error)
+	// UpdateModule 启用/关闭模块、调灰度、改配置
+	// (PUT /api/v1/admin/modules/{moduleKey})
+	UpdateModule(ctx context.Context, request UpdateModuleRequestObject) (UpdateModuleResponseObject, error)
+	// ListModuleRules 模块的分域规则列表
+	// (GET /api/v1/admin/modules/{moduleKey}/rules)
+	ListModuleRules(ctx context.Context, request ListModuleRulesRequestObject) (ListModuleRulesResponseObject, error)
+	// ReplaceModuleRules 整体替换模块的分域规则
+	// (PUT /api/v1/admin/modules/{moduleKey}/rules)
+	ReplaceModuleRules(ctx context.Context, request ReplaceModuleRulesRequestObject) (ReplaceModuleRulesResponseObject, error)
 	// ListProductsForReview 商品审核队列
 	// (GET /api/v1/admin/products)
 	ListProductsForReview(ctx context.Context, request ListProductsForReviewRequestObject) (ListProductsForReviewResponseObject, error)
@@ -3630,6 +5977,9 @@ type StrictServerInterface interface {
 	// UpdateMerchantProfile 更新入驻资料 / 被驳回后重新提交
 	// (PUT /api/v1/merchant/profile)
 	UpdateMerchantProfile(ctx context.Context, request UpdateMerchantProfileRequestObject) (UpdateMerchantProfileResponseObject, error)
+	// ListVisibleModules 当前调用方可见的模块
+	// (GET /api/v1/modules)
+	ListVisibleModules(ctx context.Context, request ListVisibleModulesRequestObject) (ListVisibleModulesResponseObject, error)
 	// ListOrders 我的订单列表
 	// (GET /api/v1/orders)
 	ListOrders(ctx context.Context, request ListOrdersRequestObject) (ListOrdersResponseObject, error)
@@ -3651,6 +6001,57 @@ type StrictServerInterface interface {
 	// GetProduct 商品详情（含 SKU）
 	// (GET /api/v1/products/{productId})
 	GetProduct(ctx context.Context, request GetProductRequestObject) (GetProductResponseObject, error)
+	// ListResources 浏览已发布资源
+	// (GET /api/v1/resources)
+	ListResources(ctx context.Context, request ListResourcesRequestObject) (ListResourcesResponseObject, error)
+	// CreateResource 创建数字资源草稿
+	// (POST /api/v1/resources)
+	CreateResource(ctx context.Context, request CreateResourceRequestObject) (CreateResourceResponseObject, error)
+	// DownloadResourceWithTicket 兑换一次性下载票据并流式输出文件
+	// (GET /api/v1/resources/download)
+	DownloadResourceWithTicket(ctx context.Context, request DownloadResourceWithTicketRequestObject) (DownloadResourceWithTicketResponseObject, error)
+	// ListMyResourceEntitlements 我的资源下载权益
+	// (GET /api/v1/resources/entitlements)
+	ListMyResourceEntitlements(ctx context.Context, request ListMyResourceEntitlementsRequestObject) (ListMyResourceEntitlementsResponseObject, error)
+	// ListMyResources 商户自己的资源
+	// (GET /api/v1/resources/mine)
+	ListMyResources(ctx context.Context, request ListMyResourcesRequestObject) (ListMyResourcesResponseObject, error)
+	// ListResourcesForReview 平台资源审核队列
+	// (GET /api/v1/resources/review-queue)
+	ListResourcesForReview(ctx context.Context, request ListResourcesForReviewRequestObject) (ListResourcesForReviewResponseObject, error)
+	// GetResource 查看已发布资源详情
+	// (GET /api/v1/resources/{resourceId})
+	GetResource(ctx context.Context, request GetResourceRequestObject) (GetResourceResponseObject, error)
+	// UpdateResource 更新资源草稿元数据
+	// (PUT /api/v1/resources/{resourceId})
+	UpdateResource(ctx context.Context, request UpdateResourceRequestObject) (UpdateResourceResponseObject, error)
+	// ClaimFreeResource 幂等领取免费资源
+	// (POST /api/v1/resources/{resourceId}/claim)
+	ClaimFreeResource(ctx context.Context, request ClaimFreeResourceRequestObject) (ClaimFreeResourceResponseObject, error)
+	// CreateResourceDownloadTicket 创建短时单次下载票据
+	// (POST /api/v1/resources/{resourceId}/download-ticket)
+	CreateResourceDownloadTicket(ctx context.Context, request CreateResourceDownloadTicketRequestObject) (CreateResourceDownloadTicketResponseObject, error)
+	// OffShelfResource 商户下架资源
+	// (POST /api/v1/resources/{resourceId}/off-shelf)
+	OffShelfResource(ctx context.Context, request OffShelfResourceRequestObject) (OffShelfResourceResponseObject, error)
+	// OnShelfResource 重新上架已审核资源
+	// (POST /api/v1/resources/{resourceId}/on-shelf)
+	OnShelfResource(ctx context.Context, request OnShelfResourceRequestObject) (OnShelfResourceResponseObject, error)
+	// PurchaseResource 为付费资源创建独立订单
+	// (POST /api/v1/resources/{resourceId}/purchase)
+	PurchaseResource(ctx context.Context, request PurchaseResourceRequestObject) (PurchaseResourceResponseObject, error)
+	// ReviewResource 管理员审核资源
+	// (POST /api/v1/resources/{resourceId}/review)
+	ReviewResource(ctx context.Context, request ReviewResourceRequestObject) (ReviewResourceResponseObject, error)
+	// SubmitResource 提交扫描通过的资源审核
+	// (POST /api/v1/resources/{resourceId}/submit)
+	SubmitResource(ctx context.Context, request SubmitResourceRequestObject) (SubmitResourceResponseObject, error)
+	// UploadResourceFile 流式上传资源包
+	// (POST /api/v1/resources/{resourceId}/upload)
+	UploadResourceFile(ctx context.Context, request UploadResourceFileRequestObject) (UploadResourceFileResponseObject, error)
+	// WithdrawResource 撤回待审核资源
+	// (POST /api/v1/resources/{resourceId}/withdraw)
+	WithdrawResource(ctx context.Context, request WithdrawResourceRequestObject) (WithdrawResourceResponseObject, error)
 	// Healthz 存活探针
 	// (GET /healthz)
 	Healthz(ctx context.Context, request HealthzRequestObject) (HealthzResponseObject, error)
@@ -3747,6 +6148,122 @@ func (sh *strictHandler) ReviewMerchant(w http.ResponseWriter, r *http.Request, 
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReviewMerchantResponseObject); ok {
 		if err := validResponse.VisitReviewMerchantResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAllModules operation middleware
+func (sh *strictHandler) ListAllModules(w http.ResponseWriter, r *http.Request) {
+	var request ListAllModulesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAllModules(ctx, request.(ListAllModulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAllModules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAllModulesResponseObject); ok {
+		if err := validResponse.VisitListAllModulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateModule operation middleware
+func (sh *strictHandler) UpdateModule(w http.ResponseWriter, r *http.Request, moduleKey ModuleKey) {
+	var request UpdateModuleRequestObject
+
+	request.ModuleKey = moduleKey
+
+	var body UpdateModuleJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateModule(ctx, request.(UpdateModuleRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateModule")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateModuleResponseObject); ok {
+		if err := validResponse.VisitUpdateModuleResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListModuleRules operation middleware
+func (sh *strictHandler) ListModuleRules(w http.ResponseWriter, r *http.Request, moduleKey ModuleKey) {
+	var request ListModuleRulesRequestObject
+
+	request.ModuleKey = moduleKey
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListModuleRules(ctx, request.(ListModuleRulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListModuleRules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListModuleRulesResponseObject); ok {
+		if err := validResponse.VisitListModuleRulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReplaceModuleRules operation middleware
+func (sh *strictHandler) ReplaceModuleRules(w http.ResponseWriter, r *http.Request, moduleKey ModuleKey) {
+	var request ReplaceModuleRulesRequestObject
+
+	request.ModuleKey = moduleKey
+
+	var body ReplaceModuleRulesJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReplaceModuleRules(ctx, request.(ReplaceModuleRulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReplaceModuleRules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReplaceModuleRulesResponseObject); ok {
+		if err := validResponse.VisitReplaceModuleRulesResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -4433,6 +6950,30 @@ func (sh *strictHandler) UpdateMerchantProfile(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// ListVisibleModules operation middleware
+func (sh *strictHandler) ListVisibleModules(w http.ResponseWriter, r *http.Request) {
+	var request ListVisibleModulesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListVisibleModules(ctx, request.(ListVisibleModulesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListVisibleModules")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListVisibleModulesResponseObject); ok {
+		if err := validResponse.VisitListVisibleModulesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListOrders operation middleware
 func (sh *strictHandler) ListOrders(w http.ResponseWriter, r *http.Request, params ListOrdersParams) {
 	var request ListOrdersRequestObject
@@ -4620,6 +7161,475 @@ func (sh *strictHandler) GetProduct(w http.ResponseWriter, r *http.Request, prod
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetProductResponseObject); ok {
 		if err := validResponse.VisitGetProductResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListResources operation middleware
+func (sh *strictHandler) ListResources(w http.ResponseWriter, r *http.Request, params ListResourcesParams) {
+	var request ListResourcesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListResources(ctx, request.(ListResourcesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListResources")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListResourcesResponseObject); ok {
+		if err := validResponse.VisitListResourcesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateResource operation middleware
+func (sh *strictHandler) CreateResource(w http.ResponseWriter, r *http.Request) {
+	var request CreateResourceRequestObject
+
+	var body CreateResourceJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateResource(ctx, request.(CreateResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateResourceResponseObject); ok {
+		if err := validResponse.VisitCreateResourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DownloadResourceWithTicket operation middleware
+func (sh *strictHandler) DownloadResourceWithTicket(w http.ResponseWriter, r *http.Request, params DownloadResourceWithTicketParams) {
+	var request DownloadResourceWithTicketRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DownloadResourceWithTicket(ctx, request.(DownloadResourceWithTicketRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DownloadResourceWithTicket")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DownloadResourceWithTicketResponseObject); ok {
+		if err := validResponse.VisitDownloadResourceWithTicketResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMyResourceEntitlements operation middleware
+func (sh *strictHandler) ListMyResourceEntitlements(w http.ResponseWriter, r *http.Request, params ListMyResourceEntitlementsParams) {
+	var request ListMyResourceEntitlementsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMyResourceEntitlements(ctx, request.(ListMyResourceEntitlementsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMyResourceEntitlements")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMyResourceEntitlementsResponseObject); ok {
+		if err := validResponse.VisitListMyResourceEntitlementsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMyResources operation middleware
+func (sh *strictHandler) ListMyResources(w http.ResponseWriter, r *http.Request, params ListMyResourcesParams) {
+	var request ListMyResourcesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMyResources(ctx, request.(ListMyResourcesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMyResources")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMyResourcesResponseObject); ok {
+		if err := validResponse.VisitListMyResourcesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListResourcesForReview operation middleware
+func (sh *strictHandler) ListResourcesForReview(w http.ResponseWriter, r *http.Request, params ListResourcesForReviewParams) {
+	var request ListResourcesForReviewRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListResourcesForReview(ctx, request.(ListResourcesForReviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListResourcesForReview")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListResourcesForReviewResponseObject); ok {
+		if err := validResponse.VisitListResourcesForReviewResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetResource operation middleware
+func (sh *strictHandler) GetResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request GetResourceRequestObject
+
+	request.ResourceId = resourceId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetResource(ctx, request.(GetResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetResourceResponseObject); ok {
+		if err := validResponse.VisitGetResourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateResource operation middleware
+func (sh *strictHandler) UpdateResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request UpdateResourceRequestObject
+
+	request.ResourceId = resourceId
+
+	var body UpdateResourceJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateResource(ctx, request.(UpdateResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateResourceResponseObject); ok {
+		if err := validResponse.VisitUpdateResourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ClaimFreeResource operation middleware
+func (sh *strictHandler) ClaimFreeResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request ClaimFreeResourceRequestObject
+
+	request.ResourceId = resourceId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ClaimFreeResource(ctx, request.(ClaimFreeResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ClaimFreeResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ClaimFreeResourceResponseObject); ok {
+		if err := validResponse.VisitClaimFreeResourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateResourceDownloadTicket operation middleware
+func (sh *strictHandler) CreateResourceDownloadTicket(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request CreateResourceDownloadTicketRequestObject
+
+	request.ResourceId = resourceId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateResourceDownloadTicket(ctx, request.(CreateResourceDownloadTicketRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateResourceDownloadTicket")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateResourceDownloadTicketResponseObject); ok {
+		if err := validResponse.VisitCreateResourceDownloadTicketResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OffShelfResource operation middleware
+func (sh *strictHandler) OffShelfResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request OffShelfResourceRequestObject
+
+	request.ResourceId = resourceId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.OffShelfResource(ctx, request.(OffShelfResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OffShelfResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OffShelfResourceResponseObject); ok {
+		if err := validResponse.VisitOffShelfResourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// OnShelfResource operation middleware
+func (sh *strictHandler) OnShelfResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request OnShelfResourceRequestObject
+
+	request.ResourceId = resourceId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.OnShelfResource(ctx, request.(OnShelfResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "OnShelfResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(OnShelfResourceResponseObject); ok {
+		if err := validResponse.VisitOnShelfResourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// PurchaseResource operation middleware
+func (sh *strictHandler) PurchaseResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID, params PurchaseResourceParams) {
+	var request PurchaseResourceRequestObject
+
+	request.ResourceId = resourceId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.PurchaseResource(ctx, request.(PurchaseResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "PurchaseResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(PurchaseResourceResponseObject); ok {
+		if err := validResponse.VisitPurchaseResourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReviewResource operation middleware
+func (sh *strictHandler) ReviewResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request ReviewResourceRequestObject
+
+	request.ResourceId = resourceId
+
+	var body ReviewResourceJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReviewResource(ctx, request.(ReviewResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReviewResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReviewResourceResponseObject); ok {
+		if err := validResponse.VisitReviewResourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SubmitResource operation middleware
+func (sh *strictHandler) SubmitResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request SubmitResourceRequestObject
+
+	request.ResourceId = resourceId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SubmitResource(ctx, request.(SubmitResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SubmitResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SubmitResourceResponseObject); ok {
+		if err := validResponse.VisitSubmitResourceResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UploadResourceFile operation middleware
+func (sh *strictHandler) UploadResourceFile(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request UploadResourceFileRequestObject
+
+	request.ResourceId = resourceId
+
+	if reader, err := r.MultipartReader(); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode multipart body: %w", err))
+		return
+	} else {
+		request.Body = reader
+	}
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UploadResourceFile(ctx, request.(UploadResourceFileRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UploadResourceFile")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UploadResourceFileResponseObject); ok {
+		if err := validResponse.VisitUploadResourceFileResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// WithdrawResource operation middleware
+func (sh *strictHandler) WithdrawResource(w http.ResponseWriter, r *http.Request, resourceId openapi_types.UUID) {
+	var request WithdrawResourceRequestObject
+
+	request.ResourceId = resourceId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.WithdrawResource(ctx, request.(WithdrawResourceRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "WithdrawResource")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(WithdrawResourceResponseObject); ok {
+		if err := validResponse.VisitWithdrawResourceResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

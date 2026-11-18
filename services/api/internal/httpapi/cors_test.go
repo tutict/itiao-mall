@@ -22,7 +22,7 @@ func testChain(cors CORSConfig, issuer *auth.TokenIssuer, reached *bool) http.Ha
 		w.WriteHeader(http.StatusOK)
 	})
 	// 顺序与 NewRouter 保持一致：CORS 在 authGate 之前。
-	return CORS(cors)(authGate(issuer, "mock")(terminal))
+	return CORS(cors)(authGate(issuer, "mock", nil)(terminal))
 }
 
 func TestCORS_PreflightFromAllowedOrigin(t *testing.T) {
@@ -47,6 +47,9 @@ func TestCORS_PreflightFromAllowedOrigin(t *testing.T) {
 	}
 	if !strings.Contains(rec.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
 		t.Fatal("Allow-Headers 里必须有 Authorization，否则浏览器不会放行带 token 的请求")
+	}
+	if !strings.Contains(strings.ToLower(rec.Header().Get("Access-Control-Allow-Headers")), "x-download-ticket") {
+		t.Fatal("Allow-Headers 里必须有 X-Download-Ticket，否则网页下载票据不能跨域传输")
 	}
 	if reached {
 		t.Fatal("预检不应进入业务处理器")

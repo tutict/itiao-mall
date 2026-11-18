@@ -15,6 +15,7 @@ FROM cart_items c
 JOIN skus s     ON s.id = c.sku_id
 JOIN products p ON p.id = s.product_id
 WHERE c.user_id = sqlc.arg('user_id')::uuid
+  AND p.delivery_type = 'PHYSICAL'
 ORDER BY c.updated_at DESC;
 
 -- name: UpsertCartItem :exec

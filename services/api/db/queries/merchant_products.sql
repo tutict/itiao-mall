@@ -32,6 +32,7 @@ SELECT
 FROM products p
 LEFT JOIN skus s ON s.product_id = p.id
 WHERE p.merchant_id = sqlc.arg('merchant_id')::uuid
+  AND p.delivery_type = 'PHYSICAL'
   AND (sqlc.narg('status')::text IS NULL OR p.status = sqlc.narg('status')::text)
 GROUP BY p.id
 ORDER BY p.updated_at DESC, p.id
@@ -41,6 +42,7 @@ LIMIT sqlc.arg('lim')::int OFFSET sqlc.arg('off')::int;
 SELECT COUNT(*)::bigint
 FROM products p
 WHERE p.merchant_id = sqlc.arg('merchant_id')::uuid
+  AND p.delivery_type = 'PHYSICAL'
   AND (sqlc.narg('status')::text IS NULL OR p.status = sqlc.narg('status')::text);
 
 -- ★ 商户看自己的商品详情。merchant_id 与 id 一起出现在 WHERE 里，
@@ -52,19 +54,21 @@ WHERE p.merchant_id = sqlc.arg('merchant_id')::uuid
 -- name: GetMerchantProduct :one
 SELECT * FROM products
 WHERE id = sqlc.arg('id')::uuid
-  AND merchant_id = sqlc.arg('merchant_id')::uuid;
+  AND merchant_id = sqlc.arg('merchant_id')::uuid
+  AND delivery_type = 'PHYSICAL';
 
 -- ============ 商户侧：写入 ============
 
 -- name: CreateProduct :one
-INSERT INTO products (merchant_id, title, description, category, cover_url, status)
+INSERT INTO products (merchant_id, title, description, category, cover_url, status, delivery_type)
 VALUES (
     sqlc.arg('merchant_id')::uuid,
     sqlc.arg('title'),
     sqlc.arg('description'),
     sqlc.arg('category'),
     sqlc.arg('cover_url'),
-    'DRAFT'
+    'DRAFT',
+    'PHYSICAL'
 )
 RETURNING *;
 
@@ -116,6 +120,7 @@ SET title       = sqlc.arg('title'),
     updated_at    = now()
 WHERE id = sqlc.arg('id')::uuid
   AND merchant_id = sqlc.arg('merchant_id')::uuid
+  AND delivery_type = 'PHYSICAL'
   -- ★ 只有草稿与被驳回的可编辑。ON_SALE 走到这里会变成"下架并回到草稿"，
   -- 由上面的 CASE 决定最终状态；PENDING_REVIEW 也被这条挡住，
   -- 因为它既不该被改也不该被静默撤回（撤回是显式动作，见 WithdrawProduct）。
@@ -140,6 +145,7 @@ SET status       = 'PENDING_REVIEW',
     updated_at   = now()
 WHERE id = sqlc.arg('id')::uuid
   AND merchant_id = sqlc.arg('merchant_id')::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status = 'DRAFT'
 RETURNING *;
 
@@ -152,6 +158,7 @@ SET status       = 'DRAFT',
     updated_at   = now()
 WHERE id = sqlc.arg('id')::uuid
   AND merchant_id = sqlc.arg('merchant_id')::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status = 'PENDING_REVIEW'
 RETURNING *;
 
@@ -162,6 +169,7 @@ SET status     = 'OFF_SALE',
     updated_at = now()
 WHERE id = sqlc.arg('id')::uuid
   AND merchant_id = sqlc.arg('merchant_id')::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status = 'ON_SALE'
 RETURNING *;
 
@@ -176,6 +184,7 @@ SET status     = 'ON_SALE',
     updated_at = now()
 WHERE id = sqlc.arg('id')::uuid
   AND merchant_id = sqlc.arg('merchant_id')::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status = 'OFF_SALE'
 RETURNING *;
 
@@ -189,6 +198,7 @@ RETURNING *;
 DELETE FROM products
 WHERE id = sqlc.arg('id')::uuid
   AND merchant_id = sqlc.arg('merchant_id')::uuid
+  AND delivery_type = 'PHYSICAL'
   AND status IN ('DRAFT', 'REJECTED')
 RETURNING *;
 
@@ -227,6 +237,7 @@ FROM products p
 JOIN merchant_profiles mp ON mp.user_id = p.merchant_id
 LEFT JOIN skus s ON s.product_id = p.id
 WHERE (sqlc.narg('status')::text IS NULL OR p.status = sqlc.narg('status')::text)
+  AND p.delivery_type = 'PHYSICAL'
 GROUP BY p.id, mp.shop_name
 ORDER BY COALESCE(p.submitted_at, p.updated_at) DESC, p.id DESC
 LIMIT sqlc.arg('lim')::int OFFSET sqlc.arg('off')::int;
@@ -234,12 +245,13 @@ LIMIT sqlc.arg('lim')::int OFFSET sqlc.arg('off')::int;
 -- name: CountProductsForReview :one
 SELECT COUNT(*)::bigint
 FROM products p
-WHERE (sqlc.narg('status')::text IS NULL OR p.status = sqlc.narg('status')::text);
+WHERE (sqlc.narg('status')::text IS NULL OR p.status = sqlc.narg('status')::text)
+  AND p.delivery_type = 'PHYSICAL';
 
 -- name: GetProductForReview :one
 -- 平台看任意商品（不受 merchant_id 限制 —— 平台身份与商户身份刻意不重叠，
 -- 见 access.go 里 /api/v1/admin 的注释）。
-SELECT * FROM products WHERE id = sqlc.arg('id')::uuid;
+SELECT * FROM products WHERE id = sqlc.arg('id')::uuid AND delivery_type = 'PHYSICAL';
 
 -- ★ 审核 CAS：只有 PENDING_REVIEW 能被裁决。
 --
@@ -272,6 +284,7 @@ SET status = sqlc.arg('status')::text,
     END,
     updated_at = now()
 WHERE id = sqlc.arg('id')::uuid
+  AND delivery_type = 'PHYSICAL'
   AND (
         -- 通过 / 驳回：只有待审的能被裁决
         (sqlc.arg('status')::text IN ('ON_SALE', 'REJECTED') AND status = 'PENDING_REVIEW')

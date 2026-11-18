@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/tutic/itiao-mall/services/api/internal/ratelimit"
 )
@@ -26,13 +27,21 @@ const (
 	actMerchantWrite = ratelimit.Action("merchant.write")
 	actAdminWrite    = ratelimit.Action("admin.write")
 	actPayNotify     = ratelimit.Action("pay.notify")
+	// 模块清单是公开读端点，与商品浏览同档。给它单独一个 action 而不是
+	// 复用 product.read：两者被爬的成因不同（一个是爬内容，一个是爬部署形态），
+	// 混用一个计数会让"谁在爬"这件事在指标上看不出来。
+	actModuleRead     = ratelimit.Action("module.read")
+	actResourceRead   = ratelimit.Action("resource.read")
+	actResourceWrite  = ratelimit.Action("resource.write")
+	actResourceUpload = ratelimit.Action("resource.upload")
 )
 
 // rateRule 是限流策略表的一行：哪段路径（按路径段边界匹配）用什么规则限流。
 type rateRule struct {
-	prefix  string
-	methods []string // 空 = 不限方法
-	policy  ratelimit.Policy
+	prefix       string
+	pathTemplate string
+	methods      []string // 空 = 不限方法
+	policy       ratelimit.Policy
 }
 
 // ratePolicy 给出「哪条路径用哪个动作标识、哪个窗口、哪个阈值」。
@@ -97,6 +106,15 @@ func ratePolicy(authDefaults ratelimit.Defaults) []rateRule {
 		{prefix: "/api/v1/me",
 			policy: ratelimit.Policy{Scope: ratelimit.ScopeRead, Action: actMe}},
 
+		// 模块清单：公开读，每次 App 启动调一次。正常客户端一个会话只调一次，
+		// 所以默认读档足够；真正打它的是"枚举这个部署有哪些功能"的爬虫，
+		// 而那条路径本来就会被商品浏览的限流挡住（同一 IP）。
+		//
+		// ★ 这条**必须**登记：限流表漏一条的失败形态是静默的 ——
+		//   接口照常工作、没有任何报错，只是完全不受保护。
+		{prefix: "/api/v1/modules",
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeRead, Action: actModuleRead}},
+
 		// 写：购物车与下单。刷单脚本会先疯狂加购，所以这两个用写档的默认值。
 		{prefix: "/api/v1/cart",
 			policy: ratelimit.Policy{Scope: ratelimit.ScopeWrite, Action: actCart}},
@@ -109,18 +127,39 @@ func ratePolicy(authDefaults ratelimit.Defaults) []rateRule {
 			policy: ratelimit.Policy{Scope: ratelimit.ScopeWrite, Action: actMerchantWrite}},
 		{prefix: "/api/v1/admin",
 			policy: ratelimit.Policy{Scope: ratelimit.ScopeWrite, Action: actAdminWrite}},
+
+		// 精确子树优先于模块级兜底前缀：目录、详情、权益与兑换下载限读档；
+		// 上传、领取、购买、审核、票据签发限写档。上传体积另由流式上限约束。
+		{prefix: "/api/v1/resources/mine", methods: []string{http.MethodGet},
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeRead, Action: actResourceRead}},
+		{prefix: "/api/v1/resources/entitlements", methods: []string{http.MethodGet},
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeRead, Action: actResourceRead}},
+		{prefix: "/api/v1/resources/review-queue", methods: []string{http.MethodGet},
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeRead, Action: actResourceRead}},
+		{prefix: "/api/v1/resources/download", methods: []string{http.MethodGet},
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeRead, Action: actResourceRead, Limit: 30}},
+		{pathTemplate: "/api/v1/resources/{resourceId}/upload", methods: []string{http.MethodPost},
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeWrite, Action: actResourceUpload, Window: 10 * time.Minute, Limit: 6}},
+		{prefix: "/api/v1/resources", methods: []string{http.MethodGet},
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeRead, Action: actResourceRead}},
+		{prefix: "/api/v1/resources", methods: []string{http.MethodPost, http.MethodPut},
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeWrite, Action: actResourceWrite}},
 	}
 }
 
 // lookupRateRule 查出该请求适用的限流规则。查不到返回零值（policy 为空）。
 func lookupRateRule(table []rateRule, method, path string) ratelimit.Policy {
 	for _, r := range table {
-		if r.prefix == "" {
+		if r.pathTemplate != "" {
+			if !matchPathTemplate(r.pathTemplate, path) {
+				continue
+			}
+		} else if r.prefix == "" {
 			continue
 		}
 		// 段边界匹配，与 access.go 的 matchesPath 同一套规则。
 		// 用裸 HasPrefix 的话 /api/v1/products-archive 会吃上 /api/v1/products 的额度。
-		if path != r.prefix && !strings.HasPrefix(path, r.prefix+"/") {
+		if r.pathTemplate == "" && path != r.prefix && !strings.HasPrefix(path, r.prefix+"/") {
 			continue
 		}
 		if len(r.methods) > 0 {

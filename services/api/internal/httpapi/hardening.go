@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/tutic/itiao-mall/services/api/internal/domain"
 )
@@ -141,27 +142,64 @@ const DefaultMaxBodyBytes int64 = 1 << 20
 //     此时下游会拿到解码错误并回 400：状态码不如 413 精确，
 //     但**安全目标（不分配超量内存）已经达成**，这是可以接受的折中。
 func BodyLimit(maxBytes int64) func(http.Handler) http.Handler {
+	return bodyLimit(maxBytes, 0)
+}
+
+// BodyLimitWithResourceUploads keeps ordinary JSON requests small while allowing
+// the streaming multipart upload route its own configured request-body ceiling.
+func BodyLimitWithResourceUploads(maxJSONBytes, maxUploadRequestBytes int64) func(http.Handler) http.Handler {
+	return bodyLimit(maxJSONBytes, maxUploadRequestBytes)
+}
+
+func bodyLimit(maxBytes, uploadMaxBytes int64) func(http.Handler) http.Handler {
 	if maxBytes <= 0 {
 		maxBytes = DefaultMaxBodyBytes
 	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			limit := maxBytes
+			isUpload := isResourceUploadRequest(r)
+			if isUpload {
+				if uploadMaxBytes <= 0 {
+					WriteProblem(w, r, domain.ErrPayloadTooLarge)
+					return
+				}
+				limit = uploadMaxBytes
+			}
 			if expectsBody(r.Method) {
-				if r.ContentLength < 0 {
+				if r.ContentLength < 0 && !isUpload {
 					WriteProblem(w, r, domain.ErrLengthRequired)
 					return
 				}
-				if r.ContentLength > maxBytes {
+				if r.ContentLength > limit {
 					WriteProblem(w, r, domain.ErrPayloadTooLarge)
 					return
 				}
 			}
 			if r.Body != nil {
-				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
+				r.Body = http.MaxBytesReader(w, r.Body, limit)
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func isResourceUploadRequest(r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		return false
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	return len(parts) == 5 && parts[0] == "api" && parts[1] == "v1" &&
+		parts[2] == "resources" && parts[3] != "" && parts[4] == "upload"
+}
+
+const resourceMultipartOverheadBytes int64 = 64 << 10
+
+func resourceUploadRequestMax(maxFileBytes int64) int64 {
+	if maxFileBytes <= 0 || maxFileBytes > int64(^uint64(0)>>1)-resourceMultipartOverheadBytes {
+		return 0
+	}
+	return maxFileBytes + resourceMultipartOverheadBytes
 }
 
 // expectsBody 回答"这个方法按约定会不会带请求体"。

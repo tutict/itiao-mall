@@ -121,6 +121,8 @@ export default function OrderDetailScreen() {
         </Row>
       </Card>
 
+      <Button label="我的数字资源下载" variant="secondary" onPress={() => router.push('/resource-entitlements')} />
+
       {error ? <ErrorText>{error}</ErrorText> : null}
 
       {payable ? (

@@ -69,6 +69,7 @@ export default function ProductsScreen() {
       </Row>
 
       <Row>
+        <Button label="数字资源库" variant="secondary" onPress={() => router.push('/resources')} />
         <Button label="购物车" variant="secondary" onPress={() => router.push('/cart')} />
         <Button label="我的订单" variant="secondary" onPress={() => router.push('/orders')} />
         {state.status === 'authed' ? (

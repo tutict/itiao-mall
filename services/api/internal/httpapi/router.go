@@ -17,10 +17,12 @@ import (
 	"github.com/tutic/itiao-mall/services/api/internal/auth"
 	"github.com/tutic/itiao-mall/services/api/internal/domain"
 	"github.com/tutic/itiao-mall/services/api/internal/httpapi/gen"
+	"github.com/tutic/itiao-mall/services/api/internal/modules"
 	"github.com/tutic/itiao-mall/services/api/internal/payment"
 	"github.com/tutic/itiao-mall/services/api/internal/platform/logging"
 	"github.com/tutic/itiao-mall/services/api/internal/ratelimit"
 	"github.com/tutic/itiao-mall/services/api/internal/repo"
+	resourceStorage "github.com/tutic/itiao-mall/services/api/internal/resources/storage"
 	"github.com/tutic/itiao-mall/services/api/internal/service"
 )
 
@@ -55,6 +57,12 @@ type Deps struct {
 
 	// MaxBodyBytes 是请求体上限。≤0 时用 DefaultMaxBodyBytes。
 	MaxBodyBytes int64
+	// ResourceStorage is a private binary store; nil keeps non-resource test routers usable.
+	ResourceStorage         resourceStorage.Storage
+	ResourceMaxFileBytes    int64
+	ResourceTransferTimeout time.Duration
+	// ResourceHealth reports the optional scanner dependency without taking core API readiness down.
+	ResourceHealth func(context.Context) error
 
 	// MaxInflightRequests 是同时在处理中的请求数上限（并发准入闸门）。
 	// ≤0 表示不启用闸门（那是显式关闭）。
@@ -62,6 +70,18 @@ type Deps struct {
 	// 与 MaxBodyBytes 一样，上限值本身不是安全边界而是**容量边界**，
 	// 所以它由调用方（cmd 层读配置）决定，不由本层写死。
 	MaxInflightRequests int
+
+	// Modules 是模块状态快照，供 moduleGate 判定"这个模块对这个人可不可见"。
+	// 可为 nil：此时门禁被整个跳过（等于没有任何模块被关闭）。
+	//
+	// 与 Limiter 一样用 nil 而不是 Enabled bool —— "半开状态"
+	// （配了 registry 但没配 store）比任何一种确定状态都难排查。
+	Modules *modules.Store
+
+	// ModuleRegistry 是已编译进本二进制的模块清单。可为 nil，
+	// 但届时 Modules 也应设为 nil，否则门禁查不到任何模块，
+	// 全部请求直接放行（那是一条静默的 fail-open）。
+	ModuleRegistry *modules.Registry
 }
 
 // NewRouter 组装路由与中间件链。
@@ -84,9 +104,15 @@ func NewRouter(d Deps) http.Handler {
 		Logger:       d.Logger,
 		PendingTTL:   d.PendingTTL,
 		RefreshTTL:   d.RefreshTTL,
+		// 模块管理端点要能按 key 找到模块声明（校验 config、查依赖），
+		// 也要能读当前状态（判断被依赖的模块是否已启用）。
+		ModuleRegistry: d.ModuleRegistry,
+		ModuleStore:    d.Modules,
 	})
 
-	table := routePolicy(d.Payment.Name())
+	// 模块前缀要进策略表（否则 authGate 先回 401，moduleGate 永远轮不到执行），
+	// 所以这里传注册表而不是走 routePolicy 的单参数版本。
+	table := buildRoutePolicy(d.Payment.Name(), d.ModuleRegistry)
 
 	r.Use(RequestID)
 	// 安全响应头放在最外层之一：连 Recoverer 的 500、CORS 的 204 预检响应
@@ -111,9 +137,25 @@ func NewRouter(d Deps) http.Handler {
 	r.Use(AccessLog(d.Logger))
 	r.Use(Recoverer)
 	r.Use(chimw.RealIP)
-	r.Use(chimw.Timeout(30 * time.Second))
+	transferTimeout := d.ResourceTransferTimeout
+	if transferTimeout <= 0 {
+		transferTimeout = 10 * time.Minute
+	}
+	r.Use(timeoutForResourceTransfers(30*time.Second, transferTimeout))
 	r.Use(CORS(CORSConfig{AllowedOrigins: d.CORSOrigins, AllowLocalhost: d.CORSAllowLocal}))
-	r.Use(authGate(d.Issuer, d.Payment.Name()))
+	r.Use(authGate(d.Issuer, d.Payment.Name(), d.ModuleRegistry))
+
+	// 模块存在性开关：路径属于某个模块、而该模块对当前调用方不可见时回 404。
+	// 位置的三条理由（必须在 authGate 之后因为要身份、必须在限流之前因为
+	// 不想为死端点付一次 Redis 往返）见 module_gate.go 的注释。
+	//
+	// 两个依赖必须同时为 nil 或同时非 nil：只配 registry 不配 store 时，
+	// 门禁会一个模块都查不到，于是全部放行 —— 那是一条静默的 fail-open。
+	// 所以这里判的是"是否两个都有"，而不是分别判。
+	if d.Modules != nil && d.ModuleRegistry != nil {
+		r.Use(moduleGate(d.Modules, d.ModuleRegistry))
+	}
+
 	// 限流必须在 authGate **之后**：它要读 authGate 放进 context 的 claims 来选
 	// 限流主体（已登录按 user id，匿名按 IP）。放在前面所有请求都只能按 IP 限，
 	// 同一 NAT 后的正常用户会互相挤兑。
@@ -129,7 +171,7 @@ func NewRouter(d Deps) http.Handler {
 	//
 	// 又必须排在 handler **之前**：oapi-codegen 的解码是
 	// `json.NewDecoder(r.Body).Decode(...)`，会把 body 整个读进内存。
-	r.Use(BodyLimit(d.MaxBodyBytes))
+	r.Use(BodyLimitWithResourceUploads(d.MaxBodyBytes, resourceUploadRequestMax(d.ResourceMaxFileBytes)))
 	// 必须排在 authGate **之后**：它要读 authGate 放进 context 的 claims。
 	r.Use(merchantStatusGate(table, svc.MerchantStatus))
 
@@ -137,7 +179,7 @@ func NewRouter(d Deps) http.Handler {
 	// /healthz 则由契约生成（见 openapi.yaml），这样它的形状有漂移门禁兜底。
 	r.Get("/readyz", readyz(d))
 
-	strict := gen.NewStrictHandlerWithOptions(NewHandler(svc), nil, gen.StrictHTTPServerOptions{
+	strict := gen.NewStrictHandlerWithOptions(NewHandler(svc, d.ResourceStorage, d.ResourceMaxFileBytes), nil, gen.StrictHTTPServerOptions{
 		// 业务错误 → RFC7807。所有状态码映射都收敛在 WriteProblem 一处。
 		ResponseErrorHandlerFunc: func(w http.ResponseWriter, r *http.Request, err error) {
 			WriteProblem(w, r, err)
@@ -173,6 +215,7 @@ func readyz(d Deps) http.HandlerFunc {
 	return readyzHandler(
 		func(ctx context.Context) error { return d.Pool.Ping(ctx) },
 		func(ctx context.Context) error { return d.Redis.Ping(ctx).Err() },
+		d.ResourceHealth,
 	)
 }
 
@@ -181,7 +224,7 @@ func readyz(d Deps) http.HandlerFunc {
 // 为什么必须走注入：靠"把 Redis 停掉"来测这条，测的是**环境**而不是代码 ——
 // 而且 refused 与 timeout 两种形态会得出不同结论（前者错误里带地址，后者不一定）。
 // 那样的守卫时绿时红，等于没有。
-func readyzHandler(pgPing, redisPing func(context.Context) error) http.HandlerFunc {
+func readyzHandler(pgPing, redisPing, resourcePing func(context.Context) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
@@ -198,6 +241,15 @@ func readyzHandler(pgPing, redisPing func(context.Context) error) http.HandlerFu
 			checks["redis"] = "unavailable"
 			healthy = false
 			logging.From(ctx).Error("readyz: Redis 不可用", slog.Any("err", err))
+		}
+		if resourcePing != nil {
+			checks["resources"] = "degraded"
+			if err := resourcePing(ctx); err != nil {
+				checks["resources"] = "degraded"
+				logging.From(ctx).Warn("readyz: 数字资源扫描器不可用，资源扫描暂停", slog.Any("err", err))
+			} else {
+				checks["resources"] = "ok"
+			}
 		}
 
 		if !healthy {
@@ -223,9 +275,8 @@ func readyzHandler(pgPing, redisPing func(context.Context) error) http.HandlerFu
 //     而它们本来就是同一个问题（这条路径谁能进）。
 //
 // 策略表的内容与每一条的设计理由见 access.go。
-func authGate(issuer *auth.TokenIssuer, paymentProvider string) func(http.Handler) http.Handler {
-	table := routePolicy(paymentProvider)
-
+func authGate(issuer *auth.TokenIssuer, paymentProvider string, reg *modules.Registry) func(http.Handler) http.Handler {
+	table := buildRoutePolicy(paymentProvider, reg)
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			pol := policyFor(table, r.Method, r.URL.Path)
@@ -237,6 +288,26 @@ func authGate(issuer *auth.TokenIssuer, paymentProvider string) func(http.Handle
 				WriteProblem(w, r, domain.ErrUnauthorized)
 				return
 			case levelPublic:
+				// 公开路径也要**尽力**解一次 token，把身份塞进 context。
+				//
+				// 为什么必须这样：模块化之后出现了一批「同一 URL、响应随身份变化」的端点
+				// —— GET /api/v1/modules 对匿名返回全局可见的模块，对登录用户要叠加
+				// 他自己的白名单与灰度位。原实现在这里直接 ServeHTTP，claims 缺席 ⇒
+				// handler 只能按匿名判定 ⇒ **分域规则对已登录用户全部失效**。
+				//
+				// 那个失效极难被发现：端点返回 200、内容格式正确、匿名那条路也对，
+				// 只有"运营给某个用户开了白名单，用户却看不到"这一条现象。
+				// 更糟的是它与"规则没写进去"完全同形 —— 我为此花了三轮才定位到这一行。
+				//
+				// 解不出 token 不算错误：公开路径本来就不要求身份。
+				// token 存在但解析失败时**也**放行（仍按匿名处理）——
+				// 拿一个过期 token 打公开端点应当看到公开内容，而不是 401。
+				if raw := bearerToken(r); raw != "" {
+					if claims, err := issuer.ParseAccess(raw); err == nil {
+						next.ServeHTTP(w, r.WithContext(auth.WithClaims(r.Context(), claims)))
+						return
+					}
+				}
 				next.ServeHTTP(w, r)
 				return
 			}

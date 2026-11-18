@@ -74,11 +74,15 @@ func (s *Service) PutCartItem(ctx context.Context, userID, skuID string, qty int
 	if qty <= 0 {
 		return s.Q.DeleteCartItem(ctx, repo.DeleteCartItemParams{UserID: userID, SkuID: skuID})
 	}
-	if _, err := s.Q.GetSkuByID(ctx, skuID); err != nil {
+	sku, err := s.Q.GetSkuForOrder(ctx, skuID)
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.ErrNotFound
 		}
 		return fmt.Errorf("查询 SKU 失败: %w", err)
+	}
+	if sku.DeliveryType != DeliveryPhysical {
+		return domain.UserFacingf("数字资源请使用单独购买流程", domain.ErrConflict)
 	}
 	if err := s.Q.UpsertCartItem(ctx, repo.UpsertCartItemParams{
 		UserID: userID, SkuID: skuID, Qty: qty,
@@ -132,18 +136,20 @@ func (s *Service) CreateOrder(
 	q := s.Q.WithTx(tx)
 
 	type resolvedLine struct {
-		sku repo.Sku
-		qty int32
+		sku      repo.Sku
+		qty      int32
+		delivery string
 	}
 	resolved := make([]resolvedLine, 0, len(lines))
 	var total int64
+	checkoutDelivery := ""
 
 	for _, line := range lines {
 		if line.Qty <= 0 {
 			return nil, fmt.Errorf("%w: 数量必须大于 0", domain.ErrConflict)
 		}
 
-		sku, err := q.GetSkuByID(ctx, line.SkuID)
+		sku, err := q.GetSkuForOrder(ctx, line.SkuID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, fmt.Errorf("%w: SKU %s", domain.ErrNotFound, line.SkuID)
@@ -151,19 +157,43 @@ func (s *Service) CreateOrder(
 			return nil, fmt.Errorf("查询 SKU 失败: %w", err)
 		}
 
-		// ★ 原子预占。ErrNoRows 即库存不足。
-		if _, err := q.DecrementSkuStock(ctx, repo.DecrementSkuStockParams{
-			SkuID: sku.ID, Qty: line.Qty,
-		}); err != nil {
+		delivery, err := mergeOrderDeliveryType(checkoutDelivery, sku.DeliveryType)
+		if err != nil {
+			return nil, err
+		}
+		checkoutDelivery = delivery
+		if delivery == DeliveryDigital {
+			if len(lines) != 1 || line.Qty != 1 {
+				return nil, domain.UserFacingf("数字资源必须单独购买且数量为 1", domain.ErrConflict)
+			}
+			if _, err := q.IsPublishedResourceSKU(ctx, sku.ID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return nil, domain.ErrNotFound
+				}
+				return nil, fmt.Errorf("校验数字资源状态失败: %w", err)
+			}
+		}
+		total += sku.PriceCents * int64(line.Qty)
+		resolved = append(resolved, resolvedLine{
+			sku: repo.Sku{ID: sku.ID, ProductID: sku.ProductID, Name: sku.Name,
+				PriceCents: sku.PriceCents, Stock: sku.Stock, CreatedAt: sku.CreatedAt, UpdatedAt: sku.UpdatedAt},
+			qty: line.Qty, delivery: delivery,
+		})
+	}
+
+	// Reserve physical inventory only after every line has passed delivery-type checks.
+	// Digital packages have no finite stock and never touch the physical stock counter.
+	for _, r := range resolved {
+		if r.delivery == DeliveryDigital {
+			continue
+		}
+		if _, err := q.DecrementSkuStock(ctx, repo.DecrementSkuStockParams{SkuID: r.sku.ID, Qty: r.qty}); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return nil, fmt.Errorf("%w: SKU %s 当前库存 %d，需要 %d",
-					domain.ErrInsufficientStock, sku.ID, sku.Stock, line.Qty)
+					domain.ErrInsufficientStock, r.sku.ID, r.sku.Stock, r.qty)
 			}
 			return nil, fmt.Errorf("扣减库存失败: %w", err)
 		}
-
-		total += sku.PriceCents * int64(line.Qty)
-		resolved = append(resolved, resolvedLine{sku: sku, qty: line.Qty})
 	}
 
 	// 让状态机真正成为生产路径的一部分，而不是只活在测试里。
@@ -388,6 +418,9 @@ func (s *Service) HandleNotify(ctx context.Context, body []byte, headers http.He
 			return &NotifyResult{Handled: false, OrderNo: cur.OrderNo, Status: cur.Status}, nil
 		}
 		return nil, fmt.Errorf("更新订单状态失败: %w", err)
+	}
+	if err := q.CreatePaidResourceEntitlementsForOrder(ctx, order.ID); err != nil {
+		return nil, fmt.Errorf("授予付费数字资源权益失败: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {

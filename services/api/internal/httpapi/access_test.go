@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,8 +12,12 @@ import (
 	"time"
 
 	"github.com/tutic/itiao-mall/services/api/internal/auth"
+	"github.com/tutic/itiao-mall/services/api/internal/community"
 	"github.com/tutic/itiao-mall/services/api/internal/domain"
+	"github.com/tutic/itiao-mall/services/api/internal/modules"
+	"github.com/tutic/itiao-mall/services/api/internal/resources"
 	"github.com/tutic/itiao-mall/services/api/internal/service"
+	"github.com/tutic/itiao-mall/services/api/internal/video"
 )
 
 // 这组测试盯的是**越权**：三种角色各自能进哪段路径。
@@ -85,6 +90,54 @@ func TestRoutePolicy_AccessMatrix(t *testing.T) {
 	}
 }
 
+func TestResourceRoutePolicyUsesExactPublicAndRoleSpecificRoutes(t *testing.T) {
+	reg, err := modules.NewRegistry(resources.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	table := buildRoutePolicy("mock", reg)
+	const id = "d58a7d5e-2fac-4f17-8856-a7cb5164aef0"
+	cases := []struct {
+		name, method, path string
+		level              accessLevel
+		role               string
+		approvedMerchant   bool
+	}{
+		{"公开资源目录", http.MethodGet, "/api/v1/resources", levelPublic, "", false},
+		{"公开资源详情", http.MethodGet, "/api/v1/resources/" + id, levelPublic, "", false},
+		{"商户自己的资源", http.MethodGet, "/api/v1/resources/mine", levelRoles, auth.RoleMerchant, true},
+		{"商户上传", http.MethodPost, "/api/v1/resources/" + id + "/upload", levelRoles, auth.RoleMerchant, true},
+		{"用户购买", http.MethodPost, "/api/v1/resources/" + id + "/purchase", levelRoles, auth.RoleUser, false},
+		{"用户领取", http.MethodPost, "/api/v1/resources/" + id + "/claim", levelRoles, auth.RoleUser, false},
+		{"用户申请下载票据", http.MethodPost, "/api/v1/resources/" + id + "/download-ticket", levelRoles, auth.RoleUser, false},
+		{"单次票据下载", http.MethodGet, "/api/v1/resources/download", levelPublic, "", false},
+		{"管理员审核队列", http.MethodGet, "/api/v1/resources/review-queue", levelRoles, auth.RoleAdmin, false},
+		{"管理员审核", http.MethodPost, "/api/v1/resources/" + id + "/review", levelRoles, auth.RoleAdmin, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := policyFor(table, tc.method, tc.path)
+			if got.level != tc.level {
+				t.Fatalf("policy level = %d, want %d", got.level, tc.level)
+			}
+			if tc.role != "" && (len(got.roles) != 1 || got.roles[0] != tc.role) {
+				t.Fatalf("policy roles = %v, want [%s]", got.roles, tc.role)
+			}
+			if got.requireApprovedMerchant != tc.approvedMerchant {
+				t.Fatalf("requireApprovedMerchant = %v, want %v", got.requireApprovedMerchant, tc.approvedMerchant)
+			}
+		})
+	}
+
+	// Static merchant/admin paths must beat the one-segment public detail pattern.
+	if got := policyFor(table, http.MethodGet, "/api/v1/resources/mine"); got.level != levelRoles {
+		t.Fatalf("/mine leaked through public detail policy: %#v", got)
+	}
+	if got := policyFor(table, http.MethodGet, "/api/v1/resources/review-queue"); got.level != levelRoles {
+		t.Fatalf("review queue leaked through public detail policy: %#v", got)
+	}
+}
+
 // 上面那条矩阵测试只断言了「这一档需要角色」，**没断言具体是哪个角色**。
 // 那是个真实的盲区：把 /api/v1/merchant 的角色误配成 user，矩阵测试照样全绿 ——
 // level 依然是 levelRoles。所以「哪段路径归哪个角色」必须单独钉一遍。
@@ -92,7 +145,7 @@ func TestRoutePolicy_AccessMatrix(t *testing.T) {
 // 断言用「恰好相等」而不是「包含」：包含式断言抓不到「多绑了一个角色」，
 // 而多绑一个角色正是越权最常见的形态。
 func TestRoutePolicy_RoleAssignment(t *testing.T) {
-	table := routePolicy("mock")
+	table := buildRoutePolicy("mock", realModuleRegistry(t))
 
 	cases := []struct {
 		path      string
@@ -292,7 +345,7 @@ func TestRoutePolicy_CoversEveryContractEndpoint(t *testing.T) {
 
 	// 用 mock 模式构表：契约里的 /api/v1/pay/mock/notify 只在 mock 下存在，
 	// 这里要验的正是"每条契约端点都有归属"，不该被支付模式干扰。
-	table := routePolicy("mock")
+	table := buildRoutePolicy("mock", realModuleRegistry(t))
 
 	seen := map[string]bool{}
 	var missing []string
@@ -322,7 +375,7 @@ func gateChain(t *testing.T) (http.Handler, *auth.TokenIssuer) {
 	terminal := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	return authGate(issuer, "mock")(terminal), issuer
+	return authGate(issuer, "mock", nil)(terminal), issuer
 }
 
 const testUserID = "11111111-1111-4111-8111-111111111111"
@@ -466,7 +519,7 @@ func merchantGateChain(t *testing.T, statuses map[string]string) (http.Handler, 
 	terminal := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	h := authGate(issuer, "mock")(
+	h := authGate(issuer, "mock", nil)(
 		merchantStatusGate(routePolicy("mock"), statusLookupStub(statuses))(terminal))
 	return h, issuer
 }
@@ -587,5 +640,244 @@ func TestMerchantStatusGate_NoProfileIsAlsoForbidden(t *testing.T) {
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("无入驻记录应 403，实际 %d；body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// realModuleRegistry 构造与 cmd/api/main.go 一致的模块注册表。
+// 这两个夹具（realModuleRegistry / newTestIssuer）放在这里而不是各测试文件里，
+// 因为"策略表 + 门禁"这几条断言要共用同一份注册表 ——
+// 各自建一份就会出现"这条验的是 community、那条验的是别的"的错位。
+func realModuleRegistry(t *testing.T) *modules.Registry {
+	t.Helper()
+	reg, err := modules.NewRegistry(community.New(), video.New(), resources.New())
+	if err != nil {
+		t.Fatalf("构造真实模块注册表失败: %v", err)
+	}
+	return reg
+}
+
+func newTestIssuer(t *testing.T) *auth.TokenIssuer {
+	t.Helper()
+	return auth.NewTokenIssuer("test-secret", time.Minute)
+}
+
+// ---------------------------------------------------------------- 模块前缀
+//
+// 这一组盯的是 **moduleGate 有没有机会执行**。
+//
+// 背景（2026-10-18 实测，冒烟跑了三轮才定位）：moduleGate 排在 authGate 之后，
+// 而未登记的路由在 authGate 就被 levelDeny 回 401 挡掉 —— 于是
+// "模块关闭 → 404"永远观察不到，只看到"模块关闭 → 401"。
+// 更隐蔽的是同一批 bug 里还有一个：`/api/v1/modules` 登记为 levelPublic，
+// 而 levelPublic 分支**不注入 claims** ⇒ 已登录用户被当成匿名 ⇒
+// 分域规则（白名单/黑名单/灰度）对所有登录用户全部失效。
+// 那个失效与"规则没写进库"完全同形，两者无法从外部区分。
+
+// TestRoutePolicy_ModulePrefixesAreRegistered 钉住「模块前缀必须在策略表里」。
+func TestRoutePolicy_ModulePrefixesAreRegistered(t *testing.T) {
+	reg := realModuleRegistry(t)
+	table := buildRoutePolicy("mock", reg)
+
+	// 下限断言：注册表非空，否则下面全部真空通过。
+	if got := len(reg.Modules()); got == 0 {
+		t.Fatal("注册表里没有模块 —— 本守卫会真空通过")
+	}
+
+	for _, m := range reg.Modules() {
+		p := m.RoutePrefix()
+		if m.Key() == "resources" {
+			// The catalog root and one-segment details are intentionally public.
+			for _, path := range []string{p, p + "/"} {
+				if pol := policyFor(table, http.MethodGet, path); pol.level != levelPublic {
+					t.Errorf("资源目录 %s 应为公开路由，实际 level=%d", path, pol.level)
+				}
+			}
+		}
+		for _, path := range []string{p + "/module-guard/nested", p + "/posts/123/comments"} {
+			pol := policyFor(table, http.MethodGet, path)
+			if pol.level == levelDeny {
+				t.Errorf("模块前缀 %s 未在策略表登记 → authGate 会先回 401，moduleGate 轮不到执行", path)
+			}
+			// 必须 levelAnyRole 而非 levelPublic：模块端点要身份
+			// （可见性判定要主体），但角色不设限（由 moduleGate 按分域规则管）。
+			if pol.level != levelAnyRole {
+				t.Errorf("模块前缀 %s 的 level = %v，想要 levelAnyRole（实际 %d）", path, pol.level, pol.level)
+			}
+		}
+	}
+}
+
+// TestRoutePolicy_NilRegistryDeniesModulePaths 是上面那条的**正控制**：
+// reg 为 nil 时模块前缀必须仍然是 deny。
+//
+// 为什么不可省：一条"把所有 /api/v1/* 都放行"的坏实现能让上面那条全绿，
+// 而那等于把整个 API 变成公开的。方向相反的失败（过宽）必须有它自己的断言。
+func TestRoutePolicy_NilRegistryDeniesModulePaths(t *testing.T) {
+	table := routePolicy("mock") // reg = nil
+	reg := realModuleRegistry(t)
+	for _, m := range reg.Modules() {
+		path := m.RoutePrefix() + "/posts"
+		if pol := policyFor(table, http.MethodGet, path); pol.level != levelDeny {
+			t.Errorf("注册表为 nil 时 %s 应为 levelDeny，实际 level=%d —— 策略表可能被写宽了", path, pol.level)
+		}
+	}
+}
+
+// TestRoutePolicy_ModuleEntriesAreExact 钉住「登记的粒度恰好是模块前缀，不多不少」。
+//
+// 这是上面两条的正向控制里**真正能咬住"过宽"的那一条**。
+// 背景：第一次只写了 NilRegistryDenies 那条，施加"往表里多加一条 /api/v1 大前缀"
+// 的变异后它**照样全绿** —— 因为那条断言只在 reg=nil 的分支上跑，
+// 而变异是加在 reg!=nil 分支里的。两条断言看着互补，实际零重叠。
+//
+// 本条直接问「表里有没有多出来的东西」：任何一条覆盖了多于一个模块前缀的条目，
+// 或者覆盖了非模块路径的条目，都会被抓住。
+func TestRoutePolicy_ModuleEntriesAreExact(t *testing.T) {
+	reg := realModuleRegistry(t)
+	table := buildRoutePolicy("mock", reg)
+
+	// 模块前缀的集合，作为唯一的合法来源
+	want := map[string]bool{}
+	for _, m := range reg.Modules() {
+		want[m.RoutePrefix()] = true
+	}
+
+	// 把表里每一条前缀都展开成它实际覆盖的模块（段边界匹配），
+	// 任何覆盖了 ≥2 个模块的条目就是"写宽了"。
+	//
+	// 判据用 strings.HasPrefix(a.prefix, "/api/v1") 而**不是** "/api/v1/"：
+	// 最典型的写宽就是加一条 `/api/v1`（不带尾斜杠），而它恰好不以
+	// "/api/v1/" 开头 —— 第一版写成后者，那条变异直接真空通过。
+	// 探针/healthz 不在 /api/v1 下，用 "/" 收尾的判断即可排掉。
+	var shared []string
+	for _, a := range table {
+		if !strings.HasPrefix(a.prefix, "/api/v1") {
+			continue
+		}
+		hits := 0
+		for p := range want {
+			if a.prefix == p || strings.HasPrefix(p, a.prefix+"/") {
+				hits++
+			}
+		}
+		// 恰好命中 1 个是模块自己的条目（合法）；0 个是核心前缀（合法）；
+		// ≥2 个说明这条前缀大到能同时罩住多个模块 —— 那就是大前缀，fail-open。
+		if hits >= 2 {
+			shared = append(shared, fmt.Sprintf("%s（罩住 %d 个模块前缀）", a.prefix, hits))
+		}
+	}
+	if len(shared) > 0 {
+		t.Errorf("策略表里有能罩住多个模块前缀的大前缀：%s —— "+
+			"将来模块加自己的子接口会被顺带放行且毫无信号", strings.Join(shared, ", "))
+	}
+
+	// 反向：核心前缀不能被**模块条目**顺带覆盖。
+	//
+	// 做法是看「模块前缀这一批」的条目，而不是全表 —— 因为核心前缀里
+	// 有几条本来�� levelAnyRole 且完全合法（/api/v1/me 是"看自己的"）。
+	// 拿全表去比对会把它误判成"核心前缀被放开了"，那是这条守卫自己写错，
+	// 不是被测代码的问题（第一次跑就是这样误报的）。
+	coreHits := []string{}
+	for _, m := range reg.Modules() {
+		// 模块自己的条目必须恰好只罩住它自己
+		if hits := countModulePrefixHits(table, m.RoutePrefix(), want); hits != 1 {
+			t.Errorf("模块前缀 %s 在策略表里被 %d 条前缀覆盖（应为 1）—— 可能被更大的前缀罩住了",
+				m.RoutePrefix(), hits)
+		}
+	}
+	// 而模块前缀不得覆盖核心前缀（否则模块条目会把核心业务一起放行）
+	for _, m := range reg.Modules() {
+		for _, cp := range modules.CorePrefixes() {
+			if m.RoutePrefix() == cp || strings.HasPrefix(cp, m.RoutePrefix()+"/") {
+				coreHits = append(coreHits, fmt.Sprintf("%s ⊃ %s", m.RoutePrefix(), cp))
+			}
+		}
+	}
+	if len(coreHits) > 0 {
+		t.Errorf("模块前缀覆盖了核心前缀：%s", strings.Join(coreHits, ", "))
+	}
+}
+
+// countModulePrefixHits 数一数表里有几条前缀与 target 重叠（段边界匹配）。
+func countModulePrefixHits(table []access, target string, modulePrefixes map[string]bool) int {
+	n := 0
+	for _, a := range table {
+		if a.level != levelAnyRole && a.level != levelPublic {
+			continue
+		}
+		if !strings.HasPrefix(a.prefix, "/api/v1") {
+			continue
+		}
+		// 只统计"能覆盖 target"的条目
+		if a.prefix == target || strings.HasPrefix(target, a.prefix+"/") {
+			n++
+		}
+	}
+	return n
+}
+
+// TestAuthGate_PublicPathStillCarriesClaims 钉住「公开路径也注入 claims」。
+//
+// 这是本轮最难发现的 bug：`/api/v1/modules` 是 levelPublic，
+// 原实现在那一分支直接 ServeHTTP ⇒ handler 只能按匿名判定。
+// 端点返回 200、格式正确、匿名那条路也对 —— 只有分域规则对登录用户失效。
+func TestAuthGate_PublicPathStillCarriesClaims(t *testing.T) {
+	issuer := newTestIssuer(t)
+	reg := realModuleRegistry(t)
+
+	var seen *auth.Claims
+	probe := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen, _ = auth.FromContext(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+	h := authGate(issuer, "mock", reg)(probe)
+
+	// 带合法 token 打公开路径 → claims 必须进 context
+	tok, _, err := issuer.IssueAccess("11111111-2222-3333-4444-555555555555", auth.RoleUser)
+	if err != nil {
+		t.Fatalf("签发失败: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/modules", nil)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("带 token 打公开路径应 200，实际 %d", rec.Code)
+	}
+	if seen == nil {
+		t.Fatal("公开路径上 claims 没有进 context —— 已登录用户被当成匿名，分域规则会全部失效")
+	}
+	if seen.UserID != "11111111-2222-3333-4444-555555555555" {
+		t.Errorf("claims.UserID = %q，与签发的不一致", seen.UserID)
+	}
+	if seen.Role != auth.RoleUser {
+		t.Errorf("claims.Role = %q，想要 %q", seen.Role, auth.RoleUser)
+	}
+
+	// 不带 token → 200 且 claims 缺席（公开路径不要求身份）
+	seen = nil
+	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/modules", nil)
+	rec2 := httptest.NewRecorder()
+	h.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("匿名打公开路径应 200，实际 %d", rec2.Code)
+	}
+	if seen != nil {
+		t.Error("匿名请求不该有 claims")
+	}
+
+	// 带**过期/损坏** token → 仍 200（公开路径拿坏 token 不该变成 401），
+	// 且按匿名处理。
+	seen = nil
+	req3 := httptest.NewRequest(http.MethodGet, "/api/v1/modules", nil)
+	req3.Header.Set("Authorization", "Bearer not-a-jwt")
+	rec3 := httptest.NewRecorder()
+	h.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK {
+		t.Errorf("带损坏 token 打公开路径应 200（按匿名处理），实际 %d", rec3.Code)
+	}
+	if seen != nil {
+		t.Error("损坏 token 不该产生 claims")
 	}
 }

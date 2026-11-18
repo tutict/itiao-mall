@@ -19,6 +19,7 @@ import (
 	"github.com/redis/go-redis/v9"
 
 	"github.com/tutic/itiao-mall/services/api/internal/auth"
+	"github.com/tutic/itiao-mall/services/api/internal/modules"
 	"github.com/tutic/itiao-mall/services/api/internal/payment"
 	"github.com/tutic/itiao-mall/services/api/internal/repo"
 )
@@ -49,6 +50,13 @@ type Deps struct {
 	// 以为还没到时间，于是请求落到 SQL CAS 上 —— 兜底路径因此变得可达、可断言。
 	// 生产不传，行为与直接用 time.Now 完全一致。
 	Now func() time.Time
+
+	// ModuleRegistry 与 ModuleStore 供模块管理端点使用：
+	// 前者按 key 找模块声明（校验 config、查依赖），后者读当前状态
+	// （判断被依赖的模块是否已启用）。两者都允许为 nil ——
+	// 单元测试不关心模块管理，传 nil 即可，方法里判空后返回错误。
+	ModuleRegistry *modules.Registry
+	ModuleStore    *modules.Store
 }
 
 type Service struct {

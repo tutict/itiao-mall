@@ -13,8 +13,10 @@ import (
 	"time"
 
 	"github.com/tutic/itiao-mall/services/api/internal/auth"
+	"github.com/tutic/itiao-mall/services/api/internal/community"
 	"github.com/tutic/itiao-mall/services/api/internal/config"
 	"github.com/tutic/itiao-mall/services/api/internal/httpapi"
+	"github.com/tutic/itiao-mall/services/api/internal/modules"
 	"github.com/tutic/itiao-mall/services/api/internal/payment"
 	"github.com/tutic/itiao-mall/services/api/internal/platform/cache"
 	"github.com/tutic/itiao-mall/services/api/internal/platform/connlimit"
@@ -23,6 +25,11 @@ import (
 	"github.com/tutic/itiao-mall/services/api/internal/platform/postgres"
 	"github.com/tutic/itiao-mall/services/api/internal/platform/profiling"
 	"github.com/tutic/itiao-mall/services/api/internal/ratelimit"
+	"github.com/tutic/itiao-mall/services/api/internal/repo"
+	"github.com/tutic/itiao-mall/services/api/internal/resources"
+	"github.com/tutic/itiao-mall/services/api/internal/resources/scanner"
+	resourceStorage "github.com/tutic/itiao-mall/services/api/internal/resources/storage"
+	"github.com/tutic/itiao-mall/services/api/internal/video"
 )
 
 const usage = `itiao-mall API
@@ -173,6 +180,69 @@ func runServe(cfg *config.Config, logger *slog.Logger) error {
 		payProvider = payment.NewMock()
 	}
 
+	// ---------- 模块化地基 ----------
+	//
+	// 注册表是**手写清单**。这个二进制里到底有哪些模块，必须是一个
+	// 可以 grep、可以 review 的事实；扫描目录或 init() 自动注册会让它变成
+	// 一个运行期才知的结果，而那个结果恰是安全评估的第一个输入。
+	//
+	// 构造失败直接让服务起不来：一个声明不全的模块（前缀与核心重叠、
+	// 表名不带前缀、依赖未注册）会在运行期以最难排查的形式出错 ——
+	// 比如模块一关把商品列表也关掉。那种故障的排查方向完全指错。
+	moduleRegistry, err := modules.NewRegistry(community.New(), video.New(), resources.New())
+	if err != nil {
+		return fmt.Errorf("模块注册表构造失败: %w", err)
+	}
+	resourceStore, err := resourceStorage.NewLocalWithQuota(cfg.ResourceStorageRoot, cfg.ResourceStorageMaxBytes)
+	if err != nil {
+		return fmt.Errorf("初始化数字资源私有存储失败: %w", err)
+	}
+	resourceScanner := scanner.NewClamAV(cfg.ClamdAddr)
+	resourceWorker := resources.NewWorker(pool, resourceStore, resourceScanner, logger)
+	go func() {
+		if err := resourceWorker.Run(ctx); err != nil && !errors.Is(err, context.Canceled) {
+			logger.Error("资源扫描 worker 退出", slog.Any("err", err))
+		}
+	}()
+
+	// 快照存储在构造时**同步**加载一次，不起异步协程：
+	// 服务刚起来的第一个请求就要用模块状态，异步加载会让最早的若干请求
+	// 打到一份空快照上 —— 现象是"刚重启时模块全是关的"，
+	// 而这个现象会被归因为模块开关丢了，而不是加载时机。
+	//
+	// 加载失败**不**让服务起不来：模块是增值功能，核心交易是命脉。
+	// 失败时快照为空，等价于全部模块不可见，日志里有明确的一行。
+	moduleQueries := repo.New(pool)
+	moduleStore := modules.NewStore(rdb, func(ctx context.Context) (modules.Raw, error) {
+		mods, err := moduleQueries.ListAllModules(ctx)
+		if err != nil {
+			return modules.Raw{}, err
+		}
+		feats, err := moduleQueries.ListAllModuleFeatures(ctx)
+		if err != nil {
+			return modules.Raw{}, err
+		}
+		rules, err := moduleQueries.ListAllModuleRules(ctx)
+		if err != nil {
+			return modules.Raw{}, err
+		}
+		return modules.Raw{Modules: mods, Features: feats, Rules: rules}, nil
+	}, 0, logger)
+
+	// 订阅变更广播。运营在后台点一下，其它实例要在秒级跟上。
+	//
+	// 挂在 ctx 上而不是起一个裸协程：服务关闭时 ctx 取消，订阅随之结束，
+	// 不会留一个退出后还在重连的 goroutine。
+	go func() {
+		if err := moduleStore.Subscribe(ctx); err != nil {
+			logger.Info("模块状态订阅结束", slog.Any("err", err))
+		}
+	}()
+
+	logger.Info("模块化地基就绪",
+		slog.Any("modules", moduleRegistry.Keys()),
+		slog.Bool("state_loaded", moduleStore.Loaded()))
+
 	// 把"正在跑 mock"这件事写进启动日志。
 	//
 	// 配置校验已经保证了生产环境不会走到这里（除非显式开了逃生门），
@@ -207,19 +277,26 @@ func runServe(cfg *config.Config, logger *slog.Logger) error {
 		RateLimits:   ratelimit.Defaults{Window: cfg.RateLimitWindow, Limit: cfg.RateLimitMax},
 		AuthLimits:   ratelimit.Defaults{Window: cfg.RateLimitAuthWindow, Limit: cfg.RateLimitAuthMax},
 
-		CORSOrigins:    cfg.CORSOrigins(),
-		CORSAllowLocal: cfg.CORSAllowLocalhost(),
-		MaxBodyBytes:   cfg.MaxBodyBytes,
+		CORSOrigins:             cfg.CORSOrigins(),
+		CORSAllowLocal:          cfg.CORSAllowLocalhost(),
+		MaxBodyBytes:            cfg.MaxBodyBytes,
+		ResourceStorage:         resourceStore,
+		ResourceMaxFileBytes:    cfg.ResourceMaxFileBytes,
+		ResourceTransferTimeout: cfg.ResourceTransferTimeout,
+		ResourceHealth:          resourceScanner.Ping,
 
 		MaxInflightRequests: cfg.MaxInflightRequests,
+
+		Modules:        moduleStore,
+		ModuleRegistry: moduleRegistry,
 	})
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		ReadTimeout:       cfg.ResourceTransferTimeout,
+		WriteTimeout:      cfg.ResourceTransferTimeout,
 		IdleTimeout:       60 * time.Second,
 		// Go 默认 1 MiB。主动收到 16 KiB：每个连接都要为 header 预留读缓冲，
 		// 而上限直接乘在连接数上。HTTP 头里装不下任何合法业务数据，

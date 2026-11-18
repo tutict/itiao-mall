@@ -138,7 +138,7 @@ func BenchmarkLayer_Timeout(b *testing.B) {
 // BenchmarkLayer_AuthGate 量认证门禁（公开路径，只走策略表查找，不解 JWT）。
 func BenchmarkLayer_AuthGate(b *testing.B) {
 	issuer := auth.NewTokenIssuer("bench-secret-not-used-on-public-path", time.Minute)
-	h := authGate(issuer, "mock")(discard())
+	h := authGate(issuer, "mock", nil)(discard())
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -353,7 +353,7 @@ func BenchmarkChain_PublicRead(b *testing.B) {
 			AccessLog(base)(
 				chimw.RealIP(
 					chimw.Timeout(30 * time.Second)(
-						authGate(issuer, "mock")(
+						authGate(issuer, "mock", nil)(
 							benchRateLimitGate(b)(
 								BodyLimit(1 << 20)(
 									merchantStatusGate(table, nil)(
@@ -386,7 +386,7 @@ func BenchmarkChain_WithoutRateLimit(b *testing.B) {
 			AccessLog(base)(
 				chimw.RealIP(
 					chimw.Timeout(30 * time.Second)(
-						authGate(issuer, "mock")(
+						authGate(issuer, "mock", nil)(
 							BodyLimit(1 << 20)(
 								merchantStatusGate(table, nil)(
 									discard()))))))))
