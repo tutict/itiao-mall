@@ -2,7 +2,7 @@
   "name": "itiao-mall",
   "version": "0.1.0",
   "private": true,
-  "description": "商城应用：Expo 用户端 App + Vite 商户端 Web + Go 后端 + k6 性能门禁",
+  "description": "基于 Expo / React Native 与 Go 的多端商城，统一用户、商户和管理员入口，支持商品交易、数字资源上传审核与授权下载，并配备 OpenAPI 契约、PostgreSQL / Redis 和 k6 性能门禁。",
   "packageManager": "pnpm@12.8.1",
   "engines": {
     "node": ">=22"
