@@ -338,8 +338,8 @@ MUTATIONS: list[Mutation] = [
     Mutation(
         ident="M13 normalizePage 去掉溢出夹取",
         rel_path="services/api/internal/service/service.go",
-        old="\tmaxPage := math.MaxInt32/pageSize + 1\n\tif page > maxPage {\n\t\tpage = maxPage\n\t}",
-        new="\tmaxPage := math.MaxInt32/pageSize + 1\n\tif false && page > maxPage {\n\t\tpage = maxPage\n\t}",
+        old="\tif page-1 > maxOffsetPages {\n",
+        new="\tif false && page-1 > maxOffsetPages {\n",
         expect_fail=["TestNormalizePage_ClampsToValidRange", "TestNormalizePage_OffsetNeverExceedsInt32"],
         why="(2147483647-1)*100 溢出成 -200，负 OFFSET 送进 PostgreSQL 会让整条查询报错 —— "
         "表现为「翻到很后面时接口开始 500」",
@@ -1393,6 +1393,273 @@ MUTATIONS: list[Mutation] = [
         "「看着互补」不等于「真的重叠」；"
         "**过滤条件里的精确字面量要先问「最坏情况绕过它需要什么形态」**。"
         "第三次施加才被两条断言同时抓住（大前缀检测 + 每模块唯一覆盖检测）。",
+    ),
+    # ---- 交易闭环（P0-1 / P0-4，2026-12-22）----
+    Mutation(
+        ident="M82 取消订单不释放预占库存",
+        rel_path="services/api/internal/service/fulfillment.go",
+        old="\tfor _, it := range items {\n"
+            "\t\tif err := q.IncrementSkuStock(ctx, repo.IncrementSkuStockParams{SkuID: it.SkuID, Qty: it.Qty}); err != nil {\n"
+            "\t\t\treturn fmt.Errorf(\"释放库存失败: %w\", err)\n"
+            "\t\t}\n"
+            "\t}",
+        new="\tfor _, it := range items {\n"
+            "\t\t_ = it\n"
+            "\t}",
+        expect_fail=[
+            "TestFulfillment_CancelRestoresStockAndIsExclusive",
+            "TestFulfillment_ExpiredOrdersCancelledOnlyWhenUnpaid",
+        ],
+        why="取消订单/超时关单只改状态不还库存，接口照常 200、状态也正确，"
+        "但库存被永久吃掉 —— 卖得越多可卖越少，且没有任何报错信号。"
+        "两条测试分别钉住用户取消与后台超时关单两条路径，任一处回退都会被抓住。",
+    ),
+    Mutation(
+        ident="M83 商户退款裁决不校验归属（跨商户越权）",
+        rel_path="services/api/internal/service/refund.go",
+        old="\tif refund.MerchantID != merchantID {\n\t\treturn nil, domain.ErrNotFound\n\t}",
+        new="\tif false && refund.MerchantID != merchantID {\n\t\treturn nil, domain.ErrNotFound\n\t}",
+        expect_fail=["TestRefund_RequestApproveRevokesDigitalEntitlement"],
+        why="去掉归属校验后，任意商户只要拿到退款单 ID 就能同意/驳回别家店铺的退款，"
+        "把自己的钱退出去。跨商户必须回 404（不泄露存在性）。",
+    ),
+    Mutation(
+        ident="M84 退款成功不把订单迁移到 REFUNDED",
+        rel_path="services/api/internal/service/refund.go",
+        old="\t\t// REFUNDING → REFUNDED：数字资源权益撤销由同事务触发器完成。\n"
+            "\t\tif _, err := transitionOrderTx(ctx, fq, order, domain.OrderRefunded); err != nil {\n"
+            "\t\t\treturn nil, err\n"
+            "\t\t}",
+        new="\t\t// 变异：退款成功后不迁移订单状态\n"
+            "\t\tif false {\n"
+            "\t\t\t_, _ = transitionOrderTx(ctx, fq, order, domain.OrderRefunded)\n"
+            "\t\t}",
+        expect_fail=[
+            "TestRefund_RequestApproveRevokesDigitalEntitlement",
+            "TestRefund_AdminCanReviewAnyMerchantRefund",
+        ],
+        why="退款单成功但订单停在 REFUNDING：用户看不到已退款，"
+        "且撤权触发器挂在 orders.status 变为 REFUNDED 上 —— 数字资源权益不会被撤销，"
+        "退了钱还能继续下载。",
+    ),
+    Mutation(
+        ident="M85 驳回/渠道退款失败后不回退订单状态",
+        rel_path="services/api/internal/service/refund.go",
+        old="\tif _, err := transitionOrderTx(ctx, q, order, resume); err != nil {\n"
+            "\t\treturn err\n"
+            "\t}\n"
+            "\treturn nil\n"
+            "}",
+        new="\t// 变异：不回退订单状态\n"
+            "\tif false {\n"
+            "\t\t_, _ = transitionOrderTx(ctx, q, order, resume)\n"
+            "\t}\n"
+            "\treturn nil\n"
+            "}",
+        expect_fail=[
+            "TestRefund_RejectResumesOrderAndAllowsResubmit",
+            "TestRefund_ChannelFailureResumesOrder",
+        ],
+        why="退款被驳回或渠道失败后订单卡在 REFUNDING：既不能再发货/确认收货，"
+        "也不能重新申请（部分唯一索引与状态机都挡住），只能人工改库。"
+        "两条测试分别钉住驳回与渠道失败两条回退路径。",
+    ),
+    # ---- 地址簿与收货链路（P0-7，2026-12-22）----
+    Mutation(
+        ident="M86 实物订单不要求收货地址",
+        rel_path="services/api/internal/service/commerce.go",
+        old="\tif checkoutDelivery == DeliveryPhysical {\n"
+            "\t\tshipping, err = resolveShippingAddressTx(ctx, q, userID, addressID)\n"
+            "\t\tif err != nil {\n"
+            "\t\t\treturn nil, err\n"
+            "\t\t}\n"
+            "\t}",
+        new="\tif false && checkoutDelivery == DeliveryPhysical {\n"
+            "\t\tshipping, err = resolveShippingAddressTx(ctx, q, userID, addressID)\n"
+            "\t\tif err != nil {\n"
+            "\t\t\treturn nil, err\n"
+            "\t\t}\n"
+            "\t}",
+        expect_fail=["TestOrder_RequiresAddressAndUsesSnapshot"],
+        why="没有收货地址也能下实物单：订单 shipping_* 全空，商户发货页看到'（未填写）'，"
+        "包裹根本寄不出去，但下单接口回 201、库存照扣。",
+    ),
+    Mutation(
+        ident="M87 下单忽略显式 address_id（总用默认地址）",
+        rel_path="services/api/internal/service/address.go",
+        old="\tif addressID != \"\" {\n"
+            "\t\taddr, err = q.GetAddressForUser(ctx, repo.GetAddressForUserParams{ID: addressID, UserID: userID})",
+        new="\tif false && addressID != \"\" {\n"
+            "\t\taddr, err = q.GetAddressForUser(ctx, repo.GetAddressForUserParams{ID: addressID, UserID: userID})",
+        expect_fail=["TestOrder_RequiresAddressAndUsesSnapshot"],
+        why="用户选的地址被静默换成默认地址：收货人/电话/地址全错，而且跨用户地址 ID "
+        "也不再被 404 拒绝（回退到默认地址并成功下单）。",
+    ),
+    Mutation(
+        ident="M88 下单不把收货人快照写入订单",
+        rel_path="services/api/internal/service/commerce.go",
+        old="\t\tShippingName:    shipping.Name,\n",
+        new="\t\tShippingName:    \"\",\n",
+        expect_fail=["TestOrder_RequiresAddressAndUsesSnapshot"],
+        why="地址解析过了但快照没落进 orders：订单详情与商户发货页看不到收货人，"
+        "而接口状态码与库存都正确 —— 只有断言快照字段才抓得住。",
+    ),
+    Mutation(
+        ident="M89 删除默认地址后不提升新默认",
+        rel_path="services/api/internal/service/address.go",
+        old="\tif existing.IsDefault {\n"
+            "\t\tif _, err := q.PromoteNewestAddressDefault(ctx, userID); err != nil {",
+        new="\tif false && existing.IsDefault {\n"
+            "\t\tif _, err := q.PromoteNewestAddressDefault(ctx, userID); err != nil {",
+        expect_fail=["TestAddress_CRUDDefaultAndIsolation"],
+        why="删掉默认地址后其余地址全不是默认：用户仍有地址，但下单不传 address_id "
+        "时后端取不到默认地址直接 400 —— 界面上是'明明有地址却说请先添加地址'。",
+    ),
+    Mutation(
+        ident="M90 绕过收货手机号格式校验",
+        rel_path="services/api/internal/service/address.go",
+        old="\tif !phonePattern.MatchString(out.phone) {\n"
+            "\t\treturn normalizedAddress{}, domain.UserFacingf(\"请填写有效的收货手机号\", domain.ErrValidation)\n"
+            "\t}",
+        new="\tif false && !phonePattern.MatchString(out.phone) {\n"
+            "\t\treturn normalizedAddress{}, domain.UserFacingf(\"请填写有效的收货手机号\", domain.ErrValidation)\n"
+            "\t}",
+        expect_fail=["TestAddress_Validation"],
+        why="非法手机号绕过 service 校验直落数据库（撞 CHECK 变成 500 而不是 400 文案），"
+        "或若 CHECK 也缺失则脏数据入库、快递联系不上收货人。",
+    ),
+    Mutation(
+        ident="M91 绕过每用户 20 条地址上限",
+        rel_path="services/api/internal/service/address.go",
+        old="\tif count >= maxAddressesPerUser {\n"
+            "\t\treturn repo.UserAddress{}, domain.UserFacingf(\"收货地址最多保存 20 条\", domain.ErrConflict)\n"
+            "\t}",
+        new="\tif false && count >= maxAddressesPerUser {\n"
+            "\t\treturn repo.UserAddress{}, domain.UserFacingf(\"收货地址最多保存 20 条\", domain.ErrConflict)\n"
+            "\t}",
+        expect_fail=["TestAddress_CRUDDefaultAndIsolation"],
+        why="上限失效后地址簿可以无限增长：列表越来越慢，且单用户免费占用无限存储。",
+    ),
+    # ---- 评价与收藏（P0-7，2026-12-22）----
+    Mutation(
+        ident="M92 未完成订单也能提交评价",
+        rel_path="services/api/internal/service/reviews_favorites.go",
+        old="\tif order.Status != string(domain.OrderCompleted) {\n"
+            "\t\treturn nil, domain.UserFacingf(\"订单完成后才能评价\", domain.ErrInvalidTransition)\n"
+            "\t}",
+        new="\tif false && order.Status != string(domain.OrderCompleted) {\n"
+            "\t\treturn nil, domain.UserFacingf(\"订单完成后才能评价\", domain.ErrInvalidTransition)\n"
+            "\t}",
+        expect_fail=["TestReview_CreateRulesAndAggregates"],
+        why="刚下单就能评价：未付款订单也能刷好评，商品评分失去『只有真实成交才计分』的意义。",
+    ),
+    Mutation(
+        ident="M93 绕过评分 1-5 范围校验",
+        rel_path="services/api/internal/service/reviews_favorites.go",
+        old="\tif in.Rating < 1 || in.Rating > 5 {\n"
+            "\t\treturn nil, domain.UserFacingf(\"评分需在 1–5 星之间\", domain.ErrValidation)\n"
+            "\t}",
+        new="\tif false && (in.Rating < 1 || in.Rating > 5) {\n"
+            "\t\treturn nil, domain.UserFacingf(\"评分需在 1–5 星之间\", domain.ErrValidation)\n"
+            "\t}",
+        expect_fail=["TestReview_CreateRulesAndAggregates"],
+        why="越界评分绕过 service 直撞 DB CHECK：客户端拿到 500 而不是 400 文案；"
+        "若 CHECK 缺失则 0 分/99 分进入均分，商品评分被拉崩。",
+    ),
+    Mutation(
+        ident="M94 评价不校验订单归属（跨用户可评）",
+        rel_path="services/api/internal/service/reviews_favorites.go",
+        old="\torder, err := s.Q.GetOrderForUser(ctx, repo.GetOrderForUserParams{ID: orderID, UserID: userID})",
+        new="\torder, err := s.Q.GetOrderByID(ctx, orderID)",
+        expect_fail=["TestReview_CreateRulesAndAggregates"],
+        why="任何登录用户知道订单 ID 就能替别人的已完成订单写评价——"
+        "别人买的东西下面挂着攻击者的差评/广告，而订单接口本身仍正确隔离。",
+    ),
+    Mutation(
+        ident="M95 重复评价不翻 409（唯一约束冲突外泄）",
+        rel_path="services/api/internal/service/reviews_favorites.go",
+        old="\t\tif isUniqueViolation(err) {\n"
+            "\t\t\treturn nil, domain.UserFacingf(\"该商品已评价过\", domain.ErrConflict)\n"
+            "\t\t}",
+        new="\t\tif false && isUniqueViolation(err) {\n"
+            "\t\t\treturn nil, domain.UserFacingf(\"该商品已评价过\", domain.ErrConflict)\n"
+            "\t\t}",
+        expect_fail=["TestReview_CreateRulesAndAggregates"],
+        why="重复评价（含并发双击）不再回 409 文案而是 500，客户端会提示『系统繁忙』"
+        "并引导重试，而重试永远失败。",
+    ),
+    Mutation(
+        ident="M96 收藏不校验商品存在于实物目录（数字资源可收藏）",
+        rel_path="services/api/internal/service/reviews_favorites.go",
+        old="\tif err := s.ensurePhysicalCatalogProduct(ctx, productID); err != nil {\n"
+            "\t\treturn err\n"
+            "\t}\n"
+            "\tif _, err := s.Q.AddFavorite(ctx, repo.AddFavoriteParams{UserID: userID, ProductID: productID}); err != nil {",
+        new="\tif false {\n"
+            "\t\t_ = s.ensurePhysicalCatalogProduct(ctx, productID)\n"
+            "\t}\n"
+            "\tif _, err := s.Q.AddFavorite(ctx, repo.AddFavoriteParams{UserID: userID, ProductID: productID}); err != nil {",
+        expect_fail=["TestFavorite_IdempotentIsolationAndListing"],
+        why="不存在的商品撞外键回 500（而不是 404）；数字资源商品则收藏成功，"
+        "但『我的收藏』列表按 PHYSICAL 过滤永远查不到它 —— 用户看到收藏成功却找不到。",
+    ),
+    Mutation(
+        ident="M97 评价均分恒返回 0",
+        rel_path="services/api/internal/service/reviews_favorites.go",
+        old="\treturn &ProductReviewPageView{Items: items, Total: stats.Total, RatingAvg: stats.AverageRating}, nil",
+        new="\treturn &ProductReviewPageView{Items: items, Total: stats.Total, RatingAvg: 0}, nil",
+        expect_fail=["TestReview_CreateRulesAndAggregates"],
+        why="公开评价列表的 rating_avg 恒为 0 而条数正常：界面显示『0.0 分』或五星全空，"
+        "但商品详情聚合字段是对的 —— 只有对照两处的断言才抓得住。",
+    ),
+    Mutation(
+        ident="M98 未知商品的评价列表返回空列表而非 404",
+        rel_path="services/api/internal/service/reviews_favorites.go",
+        old="\tif _, err := s.Q.GetProductByID(ctx, productID); err != nil {\n"
+            "\t\tif errors.Is(err, pgx.ErrNoRows) {\n"
+            "\t\t\treturn nil, domain.ErrNotFound\n"
+            "\t\t}\n"
+            "\t\treturn nil, fmt.Errorf(\"查询商品失败: %w\", err)\n"
+            "\t}",
+        new="\tif _, err := s.Q.GetProductByID(ctx, productID); false && err != nil {\n"
+            "\t\tif errors.Is(err, pgx.ErrNoRows) {\n"
+            "\t\t\treturn nil, domain.ErrNotFound\n"
+            "\t\t}\n"
+            "\t\treturn nil, fmt.Errorf(\"查询商品失败: %w\", err)\n"
+            "\t}",
+        expect_fail=["TestReview_CreateRulesAndAggregates"],
+        why="不存在的商品返回 200 + 空评价：客户端显示『还没有评价』而不是『商品不存在』，"
+        "探测脚本与路由对状态码的约定也一起失效。",
+    ),
+    Mutation(
+        ident="M99 订单详情不返回本单评价",
+        rel_path="services/api/internal/service/commerce.go",
+        old="\treturn &OrderView{Order: order, Items: items, Reviews: reviews}, nil",
+        new="\t_ = reviews\n\treturn &OrderView{Order: order, Items: items}, nil",
+        expect_fail=["TestReview_CreateRulesAndAggregates"],
+        why="订单详情缺 reviews：前端把所有明细当成未评价，用户重复提交只得到 409，"
+        "而且已写的评价在订单里永远看不到。",
+    ),
+    Mutation(
+        ident="M100 分页 pageSize=1 时 maxPage 在 int32 回绕",
+        rel_path="services/api/internal/service/service.go",
+        old="\tmaxOffsetPages := int32(math.MaxInt32) / pageSize\n"
+            "\tif page-1 > maxOffsetPages {\n"
+            "\t\t// 只有 maxOffsetPages < MaxInt32 时才会进这里，+1 不会溢出；\n"
+            "\t\t// pageSize=1 时 maxOffsetPages==MaxInt32，任何 page-1 都不大于它。\n"
+            "\t\tpage = maxOffsetPages + 1\n"
+            "\t}",
+        new="\tmaxPage := math.MaxInt32/pageSize + 1\n"
+            "\tif page > maxPage {\n"
+            "\t\tpage = maxPage\n"
+            "\t}",
+        expect_fail=[
+            "TestNormalizePage_ClampsToValidRange",
+            "TestReview_CreateRulesAndAggregates",
+        ],
+        why="pageSize=1（如评价每页 1 条）时 maxPage 回绕成负数，任何页都被夹成负页，"
+        "offset 再回绕成巨大正数：查询恒返回空集且 offset 仍为正数，"
+        "旧的『offset 不能为负』守卫看不出来。",
     ),
 ]
 

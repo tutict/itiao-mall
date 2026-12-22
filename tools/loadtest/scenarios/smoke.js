@@ -7,7 +7,8 @@ import { check, sleep } from 'k6';
 // expectedStatuses/responseCallback 这些模块级工具 —— 那要用原生的 k6/http。
 // 两者不冲突：请求照旧走 lib 的 http（保住补头），只有"预期 4xx"的声明取自原生模块。
 import rawHttp from 'k6/http';
-import { authHeaders, http, jsonHeaders, login } from '../lib/auth.js';
+import { ensureAddress } from '../lib/address.js';
+import { authHeaders, http, jsonHeaders, login, loginMerchant } from '../lib/auth.js';
 import { expectOk, expectOrderOutcome, expectStatus, header } from '../lib/checks.js';
 import { BASE_URL, CORS_ORIGIN, NORMAL_SKUS, PRODUCT_IDS } from '../lib/data.js';
 
@@ -85,10 +86,11 @@ export default function () {
   });
   expectOk(cart, 'get_cart');
 
-  // 6) 下单
+  // 6) 下单（P0-7 起实物订单必须带收货地址：先确保有一条地址）
+  const addressId = ensureAddress(token);
   const order = http.post(
     `${BASE_URL}/api/v1/orders`,
-    JSON.stringify({ items: [{ sku_id: sku, qty: 1 }] }),
+    JSON.stringify({ items: [{ sku_id: sku, qty: 1 }], address_id: addressId }),
     { ...jsonHeaders(token), tags: { name: 'create_order' } },
   );
   expectOrderOutcome(order, 'create_order');
@@ -104,6 +106,10 @@ export default function () {
   check(order, {
     'create_order: 初始状态为待支付': (r) => r.json('status') === 'PENDING_PAYMENT',
     'create_order: 金额由服务端算': (r) => r.json('total_cents') > 0,
+    'create_order: 写入收货快照': (r) =>
+      r.json('shipping_name') === '压测收货人' &&
+      r.json('shipping_phone') === '13800138000' &&
+      String(r.json('shipping_address')).includes('压测路 1 号'),
   });
 
   // 7) 预下单
@@ -172,6 +178,161 @@ export default function () {
   expectStatus(notifyAgain, 200, 'pay_notify_dup');
   check(notifyAgain, {
     'pay_notify_dup: 重复回调必须 handled=false': (r) => r.json('handled') === false,
+  });
+
+  // 12) 收藏链路（P0-7）：收藏（幂等）→ 列表可见 → 商品详情 is_favorited → 取消（幂等）
+  const favId = PRODUCT_IDS[0];
+  const favAdd = http.put(`${BASE_URL}/api/v1/favorites/${favId}`, null, {
+    ...authHeaders(token),
+    tags: { name: 'favorite_add' },
+  });
+  expectOk(favAdd, 'favorite_add');
+  check(favAdd, {
+    'favorite_add: favorited=true': (r) => r.json('favorited') === true,
+    'favorite_add: 回显 product_id': (r) => r.json('product_id') === favId,
+  });
+
+  const favList = http.get(`${BASE_URL}/api/v1/favorites?page=1&page_size=20`, {
+    ...authHeaders(token),
+    tags: { name: 'list_favorites' },
+  });
+  expectOk(favList, 'list_favorites');
+  check(favList, {
+    'list_favorites: 包含刚收藏的商品': (r) => {
+      const items = r.json('items');
+      return Array.isArray(items) && items.some((it) => it?.product?.id === favId);
+    },
+    'list_favorites: 带收藏时间与总数': (r) => {
+      const items = r.json('items');
+      return (
+        typeof r.json('total') === 'number' &&
+        Array.isArray(items) &&
+        items.length > 0 &&
+        typeof items[0].favorited_at === 'string'
+      );
+    },
+  });
+
+  const favDetail = http.get(`${BASE_URL}/api/v1/products/${favId}`, {
+    ...authHeaders(token),
+    tags: { name: 'get_product_favorited' },
+  });
+  expectOk(favDetail, 'get_product_favorited');
+  check(favDetail, {
+    'get_product_favorited: is_favorited=true 且带评分聚合字段': (r) =>
+      r.json('is_favorited') === true &&
+      typeof r.json('rating_count') === 'number' &&
+      typeof r.json('rating_avg') === 'number',
+  });
+
+  const favDel = http.del(`${BASE_URL}/api/v1/favorites/${favId}`, null, {
+    ...authHeaders(token),
+    tags: { name: 'favorite_remove' },
+  });
+  expectOk(favDel, 'favorite_remove');
+  check(favDel, {
+    'favorite_remove: favorited=false': (r) => r.json('favorited') === false,
+  });
+
+  const favDelAgain = http.del(`${BASE_URL}/api/v1/favorites/${favId}`, null, {
+    ...authHeaders(token),
+    tags: { name: 'favorite_remove_dup' },
+  });
+  expectOk(favDelAgain, 'favorite_remove_dup');
+  check(favDelAgain, {
+    'favorite_remove_dup: 重复取消幂等': (r) => r.json('favorited') === false,
+  });
+
+  // 13) 评价链路（P0-7）：商户发货 → 用户确认收货 → 提交评价（一单一明细一评）
+  //     → 订单详情带出评价 → 商品评价列表与商品详情聚合分。
+  const merchantToken = loginMerchant();
+  const shipped = http.post(
+    `${BASE_URL}/api/v1/merchant/orders/${orderId}/ship`,
+    JSON.stringify({
+      carrier: '压测快递',
+      tracking_no: `SMOKE-${String(orderId).slice(0, 8)}`,
+    }),
+    { ...jsonHeaders(merchantToken), tags: { name: 'merchant_ship' } },
+  );
+  expectOk(shipped, 'merchant_ship');
+  check(shipped, { 'merchant_ship: 状态变为 SHIPPED': (r) => r.json('status') === 'SHIPPED' });
+
+  const confirmed = http.post(`${BASE_URL}/api/v1/orders/${orderId}/confirm`, null, {
+    ...authHeaders(token),
+    tags: { name: 'confirm_order' },
+  });
+  expectOk(confirmed, 'confirm_order');
+  check(confirmed, {
+    'confirm_order: 状态变为 COMPLETED': (r) => r.json('status') === 'COMPLETED',
+  });
+
+  const orderItemId = order.json('items')[0].id;
+  const reviewBody = JSON.stringify({
+    order_item_id: orderItemId,
+    rating: 5,
+    content: '压测评价：物流很快',
+  });
+  const review = http.post(`${BASE_URL}/api/v1/orders/${orderId}/reviews`, reviewBody, {
+    ...jsonHeaders(token),
+    tags: { name: 'create_review' },
+  });
+  expectStatus(review, 201, 'create_review');
+  check(review, {
+    'create_review: 评分与明细对应': (r) =>
+      r.json('rating') === 5 &&
+      r.json('order_item_id') === orderItemId &&
+      r.json('product_id') === PRODUCT_IDS[0],
+  });
+
+  // 重复评价必须 409（一单明细一评）；预期 4xx 显式声明，不污染 http_req_failed。
+  const dupReview = http.post(`${BASE_URL}/api/v1/orders/${orderId}/reviews`, reviewBody, {
+    ...jsonHeaders(token),
+    tags: { name: 'create_review_dup' },
+    responseCallback: rawHttp.expectedStatuses({ min: 200, max: 399 }, 409),
+  });
+  expectStatus(dupReview, 409, 'create_review_dup');
+
+  const orderWithReview = http.get(`${BASE_URL}/api/v1/orders/${orderId}`, {
+    ...authHeaders(token),
+    tags: { name: 'get_order_reviewed' },
+  });
+  expectOk(orderWithReview, 'get_order_reviewed');
+  check(orderWithReview, {
+    'get_order_reviewed: 订单带出本单评价': (r) => {
+      const reviews = r.json('reviews');
+      return (
+        Array.isArray(reviews) &&
+        reviews.length === 1 &&
+        reviews[0].order_item_id === orderItemId &&
+        reviews[0].rating === 5
+      );
+    },
+  });
+
+  const productReviews = http.get(
+    `${BASE_URL}/api/v1/products/${PRODUCT_IDS[0]}/reviews?page=1&page_size=10`,
+    { tags: { name: 'list_product_reviews' } },
+  );
+  expectOk(productReviews, 'list_product_reviews');
+  check(productReviews, {
+    'list_product_reviews: 公开列表含刚提交的评价': (r) => {
+      const items = r.json('items');
+      return (
+        Array.isArray(items) &&
+        items.some((x) => x?.order_item_id === orderItemId) &&
+        typeof r.json('rating_avg') === 'number' &&
+        typeof r.json('total') === 'number'
+      );
+    },
+  });
+
+  const productRated = http.get(`${BASE_URL}/api/v1/products/${PRODUCT_IDS[0]}`, {
+    tags: { name: 'get_product_rated' },
+  });
+  expectOk(productRated, 'get_product_rated');
+  check(productRated, {
+    'get_product_rated: 商品聚合评分已更新': (r) =>
+      r.json('rating_count') >= 1 && r.json('rating_avg') > 0,
   });
 
   sleep(0.5);

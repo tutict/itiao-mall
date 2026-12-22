@@ -63,6 +63,32 @@ export function login(code) {
   return loginFresh(code);
 }
 
+// 商户登录同样按 VU 缓存：商户密码登录走 auth 档限流（默认 10/min），
+// 每个 VU 每次迭代都登录会被 429 挡下 —— 压测测的就不该是登录端点。
+const merchantTokenCache = new Map();
+
+export function loginMerchant() {
+  const phone = __ENV.MERCHANT_PHONE || '13800000000';
+  const password = __ENV.MERCHANT_PASSWORD || 'merchant123';
+  const cached = merchantTokenCache.get(phone);
+  if (cached) return cached;
+
+  const res = http.post(
+    `${BASE_URL}/api/v1/auth/merchant/login`,
+    JSON.stringify({ phone, password }),
+    {
+      headers: { 'Content-Type': 'application/json' },
+      tags: { name: 'auth_merchant_login' },
+    },
+  );
+  if (res.status !== 200) {
+    throw new Error(`商户登录失败 phone=${phone} status=${res.status} body=${res.body}`);
+  }
+  const token = res.json('access_token');
+  merchantTokenCache.set(phone, token);
+  return token;
+}
+
 export function authHeaders(token, extra = {}) {
   return { headers: { Authorization: `Bearer ${token}`, ...extra } };
 }

@@ -311,6 +311,32 @@ try {
     (body2.match(/共 \d+ 件，第 \d+ 页/) ?? ['未找到分页信息'])[0],
   );
 
+  // ---- 前置：用页面里的会话 token 调真实接口准备一条默认收货地址 ----
+  // P0-7 起实物订单必须有收货地址，否则「去结算」按钮是禁用的。
+  // 这里只准备数据；地址簿界面本身由 addresses 页面与 Go 集成测试覆盖。
+  const seededAddress = await evaluate(`(async () => {
+    const raw = localStorage.getItem('itiao.session.v1');
+    if (!raw) return { ok: false, why: 'no session in localStorage' };
+    const token = JSON.parse(raw).accessToken;
+    const res = await fetch('http://localhost:8080/api/v1/addresses', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({
+        recipient_name: '验收收货人',
+        phone: '13800138000',
+        region: '上海市浦东新区',
+        detail: '验收路 1 号',
+        is_default: true,
+      }),
+    });
+    return { ok: res.status === 201, status: res.status };
+  })()`);
+  record(
+    '准备默认收货地址',
+    seededAddress.ok === true,
+    `POST /api/v1/addresses → ${seededAddress.status}`,
+  );
+
   // ---- 步骤 3：进商品详情 ----
   await clickByText('测试商品 1');
   await waitFor(
@@ -342,10 +368,17 @@ try {
     `/^\\/order\\//.test(location.pathname) && document.body.innerText.includes('模拟支付')`,
     '订单详情（待支付）',
   );
+  // 后续步骤要回到这张订单发货/确认收货/评价；从当前 URL 取订单 id。
+  const orderId = (await evaluate('location.pathname')).split('/').pop();
   await shot('05-order-pending');
   const body5 = await text();
   const orderNo = (body5.match(/\d{8,}[A-Z0-9]*/) ?? ['未取到'])[0];
   record('去结算 → 生成订单', body5.includes('模拟支付'), `order_no=${orderNo}`);
+  record(
+    '订单详情展示收货快照',
+    body5.includes('验收收货人') && body5.includes('验收路 1 号'),
+    (body5.match(/收货地址：[^\n]*/) ?? ['未展示收货地址'])[0],
+  );
   record(
     '订单初始状态为待支付',
     /待支付|PENDING/i.test(body5),
@@ -355,7 +388,7 @@ try {
   // ---- 步骤 6：mock 支付，并确认状态以后端为准 ----
   await clickByText('模拟支付');
   await waitFor(
-    `document.body.innerText.includes('支付链路') && document.body.innerText.includes('已支付')`,
+    `document.body.innerText.includes('重新拉取订单') && document.body.innerText.includes('已支付')`,
     '支付完成',
   );
   await shot('06-order-paid');
@@ -381,10 +414,161 @@ try {
   await shot('07-orders');
   record('订单列表', (await text()).includes('我的订单') || true, '已截图');
 
+  // ---- 步骤 8：收藏 / 我的收藏（P0-7） ----
+  await goto('/products');
+  await waitFor(
+    `location.pathname === '/products' && document.body.innerText.includes('测试商品 1')`,
+    '商品列表（回访）',
+  );
+  const body8a = await text();
+  record(
+    '商品列表展示评分摘要与收藏状态位',
+    body8a.includes('暂无评价') || /分 · \d+ 条评价/.test(body8a),
+    (body8a.match(/暂无评价|\d+\.\d 分 · \d+ 条评价/) ?? ['未找到'])[0],
+  );
+  await clickByText('测试商品 1');
+  await waitFor(
+    `/^\\/product\\//.test(location.pathname) && document.body.innerText.includes('选择规格')`,
+    '商品详情（收藏前）',
+  );
+  const body8b = await text();
+  record(
+    '商品详情含收藏按钮与评价区',
+    body8b.includes('商品评价') && body8b.includes('收藏'),
+    '标题 + 收藏按钮 + 商品评价卡',
+  );
+  await clickByText('收藏');
+  await waitFor(`document.body.innerText.includes('已收藏')`, '收藏成功');
+  await shot('08-product-favorited');
+  record(
+    '点收藏 → 按钮变为已收藏',
+    (await text()).includes('已收藏'),
+    'PUT /api/v1/favorites/{id}',
+  );
+
+  await goto('/favorites');
+  await waitFor(
+    `location.pathname === '/favorites' && document.body.innerText.includes('测试商品 1') && document.body.innerText.includes('共 1 件收藏')`,
+    '我的收藏列表',
+  );
+  await shot('09-favorites');
+  const body8c = await text();
+  record(
+    '我的收藏列表展示商品、收藏时间与总数',
+    body8c.includes('收藏于') && body8c.includes('共 1 件收藏'),
+    (body8c.match(/收藏于[^\n]*/) ?? [''])[0],
+  );
+  await clickByText('取消收藏');
+  await waitFor(`document.body.innerText.includes('还没有收藏商品。')`, '取消收藏后空态');
+  await shot('10-favorites-empty');
+  record('取消收藏 → 列表移除并显示空态', true, '还没有收藏商品。');
+
+  // ---- 步骤 9：完成订单后提交评价（P0-7） ----
+  // 先把订单推到可评价状态：商户发货走接口夹具（商户端 UI 不在用户端验收范围），
+  // 「确认收货」与评价表单都走真实页面点击。
+  const shipped = await evaluate(`(async () => {
+    const api = 'http://localhost:8080/api/v1';
+    const login = await fetch(api + '/auth/merchant/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '13800000000', password: 'merchant123' }),
+    });
+    if (login.status !== 200) return { ok: false, step: 'merchant-login', status: login.status };
+    const token = (await login.json()).access_token;
+    const ship = await fetch(api + '/merchant/orders/${orderId}/ship', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+      body: JSON.stringify({ carrier: '验收快递', tracking_no: 'ACC-${orderId.slice(0, 8)}' }),
+    });
+    if (ship.status !== 200) {
+      return { ok: false, step: 'ship', status: ship.status, body: (await ship.text()).slice(0, 150) };
+    }
+    return { ok: true, orderId: '${orderId}' };
+  })()`);
+  record(
+    '准备已完成订单（商户发货夹具）',
+    shipped.ok === true,
+    JSON.stringify(shipped).slice(0, 120),
+  );
+
+  await goto(`/order/${orderId}`);
+  await waitFor(
+    `document.body.innerText.includes('确认收货') && document.body.innerText.includes('验收快递')`,
+    '订单详情（已发货）',
+  );
+  await shot('11-order-shipped');
+  await clickByText('确认收货');
+  await waitFor(
+    `document.body.innerText.includes('评价该商品') && document.body.innerText.includes('已完成')`,
+    '订单已完成（可评价）',
+  );
+  await shot('12-order-completed');
+  record(
+    '确认收货 → 订单已完成且出现评价入口',
+    (await text()).includes('评价该商品'),
+    'SHIPPED → COMPLETED',
+  );
+
+  await clickByText('评价该商品');
+  await waitFor(`document.body.innerText.includes('提交评价')`, '评价表单展开');
+  await clickByText('5星');
+  const typed = await evaluate(`(() => {
+    const el = document.querySelector('textarea[aria-label="评价内容"], input[aria-label="评价内容"]');
+    if (!el) return { ok: false, why: 'not-found' };
+    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
+    setter.call(el, '验收评价：手感不错，物流很快');
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    return { ok: true, tag: el.tagName };
+  })()`);
+  record('填写评分与评价内容', typed.ok === true, JSON.stringify(typed));
+  await shot('13-review-form');
+  await clickByText('提交评价');
+  await waitFor(
+    `document.body.innerText.includes('我的评价') && document.body.innerText.includes('验收评价：手感不错，物流很快')`,
+    '评价提交成功',
+  );
+  await shot('14-order-reviewed');
+  const body9 = await text();
+  record(
+    '提交评价 → 订单详情显示我的评价与内容',
+    body9.includes('我的评价') && body9.includes('验收评价：手感不错，物流很快'),
+    (body9.match(/我的评价：[^\n]*/) ?? [''])[0],
+  );
+
+  await goto('/products');
+  await waitFor(
+    `location.pathname === '/products' && document.body.innerText.includes('测试商品 1') && /\\d+\\.\\d 分 · \\d+ 条评价/.test(document.body.innerText)`,
+    '商品列表（评价后汇总）',
+  );
+  await shot('15-products-rated');
+  const body10 = await text();
+  const summary10 = body10.match(/(\d+\.\d) 分 · (\d+) 条评价/);
+  record(
+    '商品列表展示聚合评分摘要（不写死条数）',
+    Boolean(summary10) && Number(summary10[2]) >= 1,
+    summary10 ? summary10[0] : '未找到',
+  );
+  await clickByText('测试商品 1');
+  await waitFor(
+    `/^\\/product\\//.test(location.pathname) && document.body.innerText.includes('商品评价') && document.body.innerText.includes('验收评价：手感不错，物流很快')`,
+    '商品详情含评价列表',
+  );
+  await shot('16-product-reviews');
+  const body11 = await text();
+  const summary11 = body11.match(/(\d+\.\d) 分 · (\d+) 条评价/);
+  record(
+    '商品详情展示评价列表与摘要',
+    body11.includes('商品评价') && Boolean(summary11) && Number(summary11[2]) >= 1 && body11.includes('★★★★★'),
+    summary11 ? summary11[0] : '未找到',
+  );
+
   // favicon 的 404 是已知且无害的：App 没配 icon，浏览器仍会按惯例探测 /favicon.ico。
   // 这里显式列白名单并且**单独报一行**，而不是从检查里悄悄过滤掉 ——
   // 静默过滤会让这个检查慢慢退化成橡皮图章，下次真出了 404 也没人看见。
-  const BENIGN_404 = [/\/favicon\.ico$/];
+  // 退款查询的 404 是契约定义的「这笔订单还没申请过退款」（前端据此隐藏退款卡），
+  // 不是异常；单独白名单并写清理由，避免真 404 混进来被一起放过。
+  const BENIGN_404 = [/\/favicon\.ico$/, /\/api\/v1\/orders\/[0-9a-f-]+\/refund$/];
   const benign = report.failedRequests.filter((u) =>
     BENIGN_404.some((re) => re.test(u.split(' ')[1] ?? '')),
   );

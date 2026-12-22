@@ -189,6 +189,12 @@ async function checkUnauthenticated() {
     ['GET', '/api/v1/me'],
     ['GET', '/api/v1/cart'],
     ['GET', '/api/v1/orders'],
+    ['GET', '/api/v1/addresses'],
+    ['GET', '/api/v1/favorites'],
+    ['PUT', '/api/v1/favorites/00000000-0000-4000-8000-000000000000'],
+    ['DELETE', '/api/v1/favorites/00000000-0000-4000-8000-000000000000'],
+    ['POST', '/api/v1/orders/00000000-0000-4000-8000-000000000000/reviews'],
+    ['POST', '/api/v1/addresses'],
     ['GET', '/api/v1/merchant/products'],
     ['GET', '/api/v1/admin/merchants'],
     ['POST', '/api/v1/merchant/products'],
@@ -277,8 +283,57 @@ async function checkAuthz(tokens) {
     m('admin 访问商户接口', tokens.admin, 'GET', '/api/v1/merchant/products', 403),
     m('admin 访问购物车', tokens.admin, 'GET', '/api/v1/cart', 403),
     m('admin 访问订单', tokens.admin, 'GET', '/api/v1/orders', 403),
+    m('merchant 访问收货地址', tokens.merchant, 'GET', '/api/v1/addresses', 403),
+    m('admin 访问收货地址', tokens.admin, 'GET', '/api/v1/addresses', 403),
+    // P0-7 评价 / 收藏：收藏与提交评价仅 user，商户/管理端不能借道读写。
+    m('merchant 访问收藏列表', tokens.merchant, 'GET', '/api/v1/favorites', 403),
+    m('admin 访问收藏列表', tokens.admin, 'GET', '/api/v1/favorites', 403),
+    m('merchant 收藏商品', tokens.merchant, 'PUT', '/api/v1/favorites/00000000-0000-4000-8000-000000000000', 403),
+    m('admin 取消收藏', tokens.admin, 'DELETE', '/api/v1/favorites/00000000-0000-4000-8000-000000000000', 403),
+    m(
+      'merchant 提交评价',
+      tokens.merchant,
+      'POST',
+      '/api/v1/orders/00000000-0000-4000-8000-000000000000/reviews',
+      403,
+    ),
+    m(
+      'admin 提交评价',
+      tokens.admin,
+      'POST',
+      '/api/v1/orders/00000000-0000-4000-8000-000000000000/reviews',
+      403,
+    ),
   ];
   for (const c of checks) await c();
+
+  // 路由策略放行的**正控制**：角色门禁过了、业务层才回答 404。
+  // 只测 403 的话，"策略表把整段漏成 levelDeny" 也会显示全绿。
+  const publicReviews = await call(
+    'GET',
+    '/api/v1/products/00000000-0000-4000-8000-000000000000/reviews',
+  );
+  if (publicReviews.status === 404) ok('匿名评价列表（未知商品）→ 404（公开可过认证门）');
+  else bad('匿名评价列表期望 404', `实际 ${publicReviews.status} ${publicReviews.text.slice(0, 120)}`);
+
+  const userFav = await call(
+    'PUT',
+    '/api/v1/favorites/00000000-0000-4000-8000-000000000000',
+    { token: tokens.user },
+  );
+  if (userFav.status === 404) ok('user 收藏未知商品 → 404（角色放行，业务拒绝）');
+  else bad('user 收藏未知商品期望 404', `实际 ${userFav.status} ${userFav.text.slice(0, 120)}`);
+
+  const userReview = await call(
+    'POST',
+    '/api/v1/orders/00000000-0000-4000-8000-000000000000/reviews',
+    {
+      token: tokens.user,
+      body: { order_item_id: '00000000-0000-4000-8000-000000000000', rating: 5 },
+    },
+  );
+  if (userReview.status === 404) ok('user 评价未知订单 → 404（角色放行，业务拒绝）');
+  else bad('user 评价未知订单期望 404', `实际 ${userReview.status} ${userReview.text.slice(0, 120)}`);
 
   // 登录入口隔离：凭证正确但角色不对，必须被入口拒掉（403），不能换到别的角色的令牌。
   const adminViaMerchant = await loginRetry('/api/v1/auth/merchant/login', ADMIN);
@@ -415,11 +470,35 @@ async function checkBodyLimit(tokens) {
       Connection: 'close',
     },
     chunks: [big],
-  }).catch((e) => ({ status: 0, text: String(e) }));
-  if (lying.status !== 500 && lying.status !== 0) {
-    ok('撒谎 Content-Length（实发 8 MiB）未导致 5xx', `status=${lying.status}`);
+  }).catch((e) => ({ status: 0, text: `${e?.code ?? ''} ${String(e)}`.trim() }));
+  // 服务端按 Content-Length=100 只读 100 字节并回 400；剩余 8 MiB 被当成下一条请求的
+  // 字节流 → Go net/http 判畸形并直接关连接。此时内核接收缓冲区里还有未读数据，
+  // TCP 关连接会发 RST，客户端在读到 400 之前就拿到 ECONNRESET（实测随调度时快时慢，
+  // 同一实现上一轮 PASS 这一轮 FAIL —— 这条断言的判据不能是"必须收到响应"）。
+  //
+  // 真正要证明的是：服务端没被 8 MiB 打崩 / 没 5xx。所以：
+  //   - 收到响应：必须是 4xx（不能 5xx）；
+  //   - 只收到连接重置：随后用一次正常读请求做正控制（200 才算通过）。
+  const reset = lying.status === 0 && /ECONNRESET|EPIPE|socket hang up/i.test(String(lying.text));
+  let healthy = false;
+  if (lying.status === 0) {
+    try {
+      const probe = await call('GET', '/api/v1/products?page=1&page_size=1');
+      healthy = probe.status === 200;
+    } catch {
+      healthy = false;
+    }
+  }
+  const lyingOk =
+    lying.status !== 500 &&
+    ((lying.status >= 400 && lying.status < 500) || (reset && healthy));
+  if (lyingOk) {
+    ok(
+      '撒谎 Content-Length（实发 8 MiB）未导致 5xx',
+      lying.status === 0 ? `连接被重置（${String(lying.text).slice(0, 40)}），随后 /products 200` : `status=${lying.status}`,
+    );
   } else {
-    bad('撒谎 Content-Length 引发服务端错误', `status=${lying.status} ${String(lying.text).slice(0, 120)}`);
+    bad('撒谎 Content-Length 引发服务端错误', `status=${lying.status} healthy=${healthy} ${String(lying.text).slice(0, 120)}`);
   }
 }
 

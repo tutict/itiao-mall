@@ -6,6 +6,7 @@
 import { check, sleep } from 'k6';
 import { Counter } from 'k6/metrics';
 import { http, jsonHeaders, login } from '../lib/auth.js';
+import { ensureAddress } from '../lib/address.js';
 import { BASE_URL, HOT_SKU, HOT_SKU_STOCK, PRODUCT_IDS } from '../lib/data.js';
 
 const orderCreated = new Counter('hot_order_created');
@@ -34,9 +35,10 @@ export const options = {
 
 export default function () {
   const token = login(`hot_vu${__VU % 50}`);
+  const addressId = ensureAddress(token);
   const res = http.post(
     `${BASE_URL}/api/v1/orders`,
-    JSON.stringify({ items: [{ sku_id: HOT_SKU, qty: 1 }] }),
+    JSON.stringify({ items: [{ sku_id: HOT_SKU, qty: 1 }], address_id: addressId }),
     { ...jsonHeaders(token), tags: { name: 'hot_create_order' } },
   );
 
