@@ -442,23 +442,21 @@ func (s *Service) HandleNotify(ctx context.Context, body []byte, headers http.He
 		return nil, fmt.Errorf("写入支付事件失败: %w", err)
 	}
 
-	// 状态改写走唯一入口 TransitionOrder（CAS by from_status）。
-	// 先过状态机：订单已不在 CREATED / PENDING_PAYMENT 时（已被重复回调、已取消）直接按
-	// 幂等/非待支付返回 Handled=false，与原先 MarkOrderPaid 无返回行语义一致。
-	if _, terr := domain.OrderStatus(order.Status).TransitionTo(domain.OrderPaid); terr != nil {
+	// 状态改写走唯一入口 transitionOrderTx（内部仍是 TransitionOrder 的 CAS by from_status）。
+	// 先显式限定「只有待支付订单能被支付回调推进」：不能拿通用的 TransitionTo(PAID) 当守卫 ——
+	// 状态机里 REFUNDING → PAID 是退款被驳回/渠道失败后的回边，若复用，一笔退款中的订单
+	// 收到新的同额回调（真实渠道下 transaction_id 不同）就会被改回 PAID 并重新授数字权益，
+	// 退款单随之永久卡死。订单创建即 PENDING_PAYMENT，CREATED 只是状态机起点。
+	if order.Status != string(domain.OrderPendingPayment) {
 		_ = tx.Rollback(ctx)
 		s.Logger().Warn("支付回调到达时订单不在待支付状态",
 			"order_no", order.OrderNo, "status", order.Status, "transaction_id", ev.TransactionID)
 		return &NotifyResult{Handled: false, OrderNo: order.OrderNo, Status: order.Status}, nil
 	}
-	order, err = q.TransitionOrder(ctx, repo.TransitionOrderParams{
-		ID:         order.ID,
-		FromStatus: order.Status,
-		ToStatus:   string(domain.OrderPaid),
-	})
+	order, err = transitionOrderTx(ctx, q, order, domain.OrderPaid)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
-			// 事件是新的，但订单并发下已离开待支付状态（已被别的交易支付/已取消）。
+		if errors.Is(err, domain.ErrInvalidTransition) {
+			// 并发下订单已离开待支付状态（被别的交易支付/取消/进入退款）。
 			// 回滚事件插入，保持"事件与状态变更同生共死"。
 			_ = tx.Rollback(ctx)
 			cur, cerr := s.Q.GetOrderByOrderNo(ctx, ev.OutTradeNo)

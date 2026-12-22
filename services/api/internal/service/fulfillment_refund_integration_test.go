@@ -564,3 +564,87 @@ func TestRefund_AdminCanReviewAnyMerchantRefund(t *testing.T) {
 		t.Fatalf("平台裁决后退款订单状态 = %s，want REFUNDED", got)
 	}
 }
+
+// 退款中不能发货：REFUNDING → SHIPPED 是退款被驳回/渠道失败后的恢复回边，
+// 属于 resume 路径而不是 ShipOrder 的许可。放行会让退款单永久卡在 REQUESTED。
+func TestFulfillment_ShipRejectedWhileRefunding(t *testing.T) {
+	svc, pool := newTestService(t)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 5)
+	cleanupOrdersForUser(t, pool, userID)
+	merchantID := merchantIDForSku(t, pool, skuID)
+
+	view, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, view)
+
+	refund, err := svc.RequestOrderRefund(ctx, userID, view.Order.ID, "不想要了")
+	if err != nil {
+		t.Fatalf("申请退款失败: %v", err)
+	}
+	if got := orderDetail(t, svc, userID, view.Order.ID).Order.Status; got != string(domain.OrderRefunding) {
+		t.Fatalf("申请退款后订单状态 = %s，want REFUNDING", got)
+	}
+
+	if _, err := svc.ShipOrder(ctx, merchantID, view.Order.ID, "顺丰", "SF-REFUNDING"); !errors.Is(err, domain.ErrInvalidTransition) {
+		t.Fatalf("退款中发货错误 = %v，want ErrInvalidTransition", err)
+	}
+	detail := orderDetail(t, svc, userID, view.Order.ID)
+	if detail.Order.Status != string(domain.OrderRefunding) ||
+		detail.Order.ShippingCarrier != "" || detail.Order.ShippingTrackingNo != "" {
+		t.Fatalf("退款中被拒发货后订单 = %+v，期望仍 REFUNDING 且无物流", detail.Order)
+	}
+
+	// 退款单必须仍可正常裁决：同意后订单进入 REFUNDED。
+	approved, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "APPROVE", "")
+	if err != nil {
+		t.Fatalf("退款中发货被拒后同意退款应成功: %v", err)
+	}
+	if approved.Status != string(domain.RefundSucceeded) {
+		t.Fatalf("同意后退款单状态 = %s，want SUCCEEDED", approved.Status)
+	}
+	if got := orderDetail(t, svc, userID, view.Order.ID).Order.Status; got != string(domain.OrderRefunded) {
+		t.Fatalf("同意退款后订单状态 = %s，want REFUNDED", got)
+	}
+}
+
+// 支付回调不能把退款中的订单改回 PAID：REFUNDING → PAID 同样是退款恢复回边，
+// 不是支付回调可用边。真实渠道下另一笔 transaction_id 的回调会绕过事件幂等。
+func TestHandleNotify_DoesNotReopenRefundingOrder(t *testing.T) {
+	svc, pool := newTestService(t)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 5)
+	cleanupOrdersForUser(t, pool, userID)
+
+	view, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, view)
+	if _, err := svc.RequestOrderRefund(ctx, userID, view.Order.ID, "退款中"); err != nil {
+		t.Fatalf("申请退款失败: %v", err)
+	}
+
+	// 同一订单的第二笔成功交易：金额一致，但 transaction_id 不同，事件唯一键不拦。
+	body := []byte(fmt.Sprintf(`{"order_no":%q,"transaction_id":"mock_txn_second_%s","amount_cents":%d}`,
+		view.Order.OrderNo, view.Order.ID, view.Order.TotalCents))
+	res, err := svc.HandleNotify(ctx, body, nil)
+	if err != nil {
+		t.Fatalf("退款中收到重复支付回调不应返回错误: %v", err)
+	}
+	if res.Handled || res.Status != string(domain.OrderRefunding) {
+		t.Fatalf("回调结果 handled=%v status=%s，期望 false/REFUNDING", res.Handled, res.Status)
+	}
+	if got := orderDetail(t, svc, userID, view.Order.ID).Order.Status; got != string(domain.OrderRefunding) {
+		t.Fatalf("退款中收到支付回调后订单状态 = %s，want REFUNDING", got)
+	}
+	var events int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM payment_events WHERE out_trade_no = $1`, view.Order.OrderNo).Scan(&events); err != nil {
+		t.Fatalf("查询支付事件失败: %v", err)
+	}
+	if events != 1 {
+		t.Fatalf("payment_events 条数 = %d，want 1（被拒回调的事件必须随事务回滚）", events)
+	}
+}

@@ -156,7 +156,12 @@ func (s *Service) ShipOrder(ctx context.Context, merchantID, orderID, carrier, t
 		}
 		return nil, fmt.Errorf("查询订单失败: %w", err)
 	}
-	if !domain.OrderStatus(order.Status).CanTransitionTo(domain.OrderShipped) {
+	// 只允许 PAID 发货。不能用通用的 CanTransitionTo(SHIPPED)：
+	// 状态机里 REFUNDING → SHIPPED 是「退款被驳回/渠道失败后恢复原状态」的回边，
+	// 不是「退款中还能发货」的许可。若放行，订单会带着进行中的退款单变成 SHIPPED，
+	// 之后退款单既无法同意（要求订单仍为 REFUNDING）也无法驳回（resume CAS 失败），
+	// 永久卡在 REQUESTED。
+	if domain.OrderStatus(order.Status) != domain.OrderPaid {
 		return nil, domain.UserFacingf("只有已支付且未发货的订单可以发货", domain.ErrInvalidTransition)
 	}
 	// 先写物流（保留已有收货快照），再 CAS 状态；CAS 失败时物流信息随事务回滚，
