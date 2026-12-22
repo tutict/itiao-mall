@@ -77,18 +77,26 @@ type ModuleRule struct {
 }
 
 type Order struct {
-	ID             string             `json:"id"`
-	OrderNo        string             `json:"order_no"`
-	UserID         string             `json:"user_id"`
-	Status         string             `json:"status"`
-	TotalCents     int64              `json:"total_cents"`
-	IdempotencyKey *string            `json:"idempotency_key"`
-	PrepayID       *string            `json:"prepay_id"`
-	PaidAt         pgtype.Timestamptz `json:"paid_at"`
-	CancelledAt    pgtype.Timestamptz `json:"cancelled_at"`
-	ExpiresAt      pgtype.Timestamptz `json:"expires_at"`
-	CreatedAt      pgtype.Timestamptz `json:"created_at"`
-	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	ID                 string             `json:"id"`
+	OrderNo            string             `json:"order_no"`
+	UserID             string             `json:"user_id"`
+	Status             string             `json:"status"`
+	TotalCents         int64              `json:"total_cents"`
+	IdempotencyKey     *string            `json:"idempotency_key"`
+	PrepayID           *string            `json:"prepay_id"`
+	PaidAt             pgtype.Timestamptz `json:"paid_at"`
+	CancelledAt        pgtype.Timestamptz `json:"cancelled_at"`
+	ExpiresAt          pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+	MerchantID         pgtype.UUID        `json:"merchant_id"`
+	ShippingName       string             `json:"shipping_name"`
+	ShippingPhone      string             `json:"shipping_phone"`
+	ShippingAddress    string             `json:"shipping_address"`
+	ShippingCarrier    string             `json:"shipping_carrier"`
+	ShippingTrackingNo string             `json:"shipping_tracking_no"`
+	ShippedAt          pgtype.Timestamptz `json:"shipped_at"`
+	CompletedAt        pgtype.Timestamptz `json:"completed_at"`
 }
 
 type OrderItem struct {
@@ -98,6 +106,26 @@ type OrderItem struct {
 	TitleSnapshot  string `json:"title_snapshot"`
 	UnitPriceCents int64  `json:"unit_price_cents"`
 	Qty            int32  `json:"qty"`
+}
+
+type OrderRefund struct {
+	ID               string             `json:"id"`
+	RefundNo         string             `json:"refund_no"`
+	OrderID          string             `json:"order_id"`
+	MerchantID       string             `json:"merchant_id"`
+	UserID           string             `json:"user_id"`
+	AmountCents      int64              `json:"amount_cents"`
+	Reason           string             `json:"reason"`
+	Status           string             `json:"status"`
+	ResumeStatus     string             `json:"resume_status"`
+	RejectReason     string             `json:"reject_reason"`
+	Provider         string             `json:"provider"`
+	ProviderRefundID string             `json:"provider_refund_id"`
+	ReviewedBy       pgtype.UUID        `json:"reviewed_by"`
+	ReviewedAt       pgtype.Timestamptz `json:"reviewed_at"`
+	CompletedAt      pgtype.Timestamptz `json:"completed_at"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
 type PaymentEvent struct {
@@ -126,6 +154,18 @@ type Product struct {
 	ReviewedBy   pgtype.UUID        `json:"reviewed_by"`
 	ReviewedAt   pgtype.Timestamptz `json:"reviewed_at"`
 	DeliveryType string             `json:"delivery_type"`
+}
+
+type ProductReview struct {
+	ID          string             `json:"id"`
+	OrderItemID string             `json:"order_item_id"`
+	OrderID     string             `json:"order_id"`
+	ProductID   string             `json:"product_id"`
+	UserID      string             `json:"user_id"`
+	Rating      int16              `json:"rating"`
+	Content     string             `json:"content"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt   pgtype.Timestamptz `json:"updated_at"`
 }
 
 type RefreshToken struct {
@@ -225,4 +265,22 @@ type User struct {
 	Status        string             `json:"status"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type UserAddress struct {
+	ID            string             `json:"id"`
+	UserID        string             `json:"user_id"`
+	RecipientName string             `json:"recipient_name"`
+	Phone         string             `json:"phone"`
+	Region        string             `json:"region"`
+	Detail        string             `json:"detail"`
+	IsDefault     bool               `json:"is_default"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
+type UserFavorite struct {
+	UserID    string             `json:"user_id"`
+	ProductID string             `json:"product_id"`
+	CreatedAt pgtype.Timestamptz `json:"created_at"`
 }

@@ -112,6 +112,10 @@ CREATE UNIQUE INDEX resources_download_audit_ticket_denied_unique
 -- Any future refund path that transitions an order to REFUNDED must revoke its
 -- digital-download rights in the same transaction, regardless of which provider
 -- or administrative flow performed the transition.
+--
+-- goose 自带 SQL 切分器按分号切语句，函数体里的分号必须用 StatementBegin/End
+-- 包起来，否则会在 `$$` 处被截断（实测报 unterminated dollar-quoted string）。
+-- +goose StatementBegin
 CREATE FUNCTION resources_revoke_entitlements_after_refund() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -123,9 +127,12 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+-- +goose StatementEnd
+-- +goose StatementBegin
 CREATE TRIGGER resources_order_refund_revoke
     AFTER UPDATE OF status ON orders
     FOR EACH ROW EXECUTE FUNCTION resources_revoke_entitlements_after_refund();
+-- +goose StatementEnd
 
 INSERT INTO modules (key, capability, name, description, version, status, rollout_pct, depends_on)
 VALUES ('resources', 'ext:digital_resources', '数字资源', '商户供给、平台审核的数字资源库', '1.0.0', 'DISABLED', 0, '{}');

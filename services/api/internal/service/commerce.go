@@ -36,17 +36,17 @@ func (s *Service) ListProducts(ctx context.Context, q, category string, page, pa
 	return rows, total, nil
 }
 
-func (s *Service) GetProduct(ctx context.Context, productID string) (repo.Product, []repo.Sku, error) {
+func (s *Service) GetProduct(ctx context.Context, productID string) (repo.GetProductByIDRow, []repo.Sku, error) {
 	p, err := s.Q.GetProductByID(ctx, productID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return repo.Product{}, nil, domain.ErrNotFound
+			return repo.GetProductByIDRow{}, nil, domain.ErrNotFound
 		}
-		return repo.Product{}, nil, fmt.Errorf("查询商品失败: %w", err)
+		return repo.GetProductByIDRow{}, nil, fmt.Errorf("查询商品失败: %w", err)
 	}
 	skus, err := s.Q.ListSkusByProduct(ctx, p.ID)
 	if err != nil {
-		return repo.Product{}, nil, fmt.Errorf("查询 SKU 失败: %w", err)
+		return repo.GetProductByIDRow{}, nil, fmt.Errorf("查询 SKU 失败: %w", err)
 	}
 	return p, skus, nil
 }
@@ -108,6 +108,15 @@ func (s *Service) DeleteCartItem(ctx context.Context, userID, skuID string) erro
 func (s *Service) CreateOrder(
 	ctx context.Context, userID, idempotencyKey string, lines []OrderLineInput,
 ) (*OrderView, error) {
+	// 不带 address_id：实物订单使用用户的默认收货地址。
+	return s.CreateOrderWithAddress(ctx, userID, idempotencyKey, lines, "")
+}
+
+// CreateOrderWithAddress 与 CreateOrder 相同，但允许显式指定收货地址（addressID 为空表示默认地址）。
+// 实物订单必须有收货地址（否则 ErrValidation）；数字资源订单不需要，addressID 被忽略。
+func (s *Service) CreateOrderWithAddress(
+	ctx context.Context, userID, idempotencyKey string, lines []OrderLineInput, addressID string,
+) (*OrderView, error) {
 	if len(lines) == 0 {
 		return nil, fmt.Errorf("%w: 下单明细为空", domain.ErrCartEmpty)
 	}
@@ -136,13 +145,15 @@ func (s *Service) CreateOrder(
 	q := s.Q.WithTx(tx)
 
 	type resolvedLine struct {
-		sku      repo.Sku
-		qty      int32
-		delivery string
+		sku        repo.Sku
+		qty        int32
+		delivery   string
+		merchantID string
 	}
 	resolved := make([]resolvedLine, 0, len(lines))
 	var total int64
 	checkoutDelivery := ""
+	orderMerchantID := ""
 
 	for _, line := range lines {
 		if line.Qty <= 0 {
@@ -155,6 +166,14 @@ func (s *Service) CreateOrder(
 				return nil, fmt.Errorf("%w: SKU %s", domain.ErrNotFound, line.SkuID)
 			}
 			return nil, fmt.Errorf("查询 SKU 失败: %w", err)
+		}
+
+		// 一张订单只归属一个商户：履约、发货、退款都按 merchant_id 隔离，
+		// 混合商户订单无法落到单个商户名下（P0-2）。
+		if orderMerchantID == "" {
+			orderMerchantID = sku.MerchantID
+		} else if orderMerchantID != sku.MerchantID {
+			return nil, domain.UserFacingf("一次下单只能包含同一商户的商品", domain.ErrConflict)
 		}
 
 		delivery, err := mergeOrderDeliveryType(checkoutDelivery, sku.DeliveryType)
@@ -177,8 +196,19 @@ func (s *Service) CreateOrder(
 		resolved = append(resolved, resolvedLine{
 			sku: repo.Sku{ID: sku.ID, ProductID: sku.ProductID, Name: sku.Name,
 				PriceCents: sku.PriceCents, Stock: sku.Stock, CreatedAt: sku.CreatedAt, UpdatedAt: sku.UpdatedAt},
-			qty: line.Qty, delivery: delivery,
+			qty: line.Qty, delivery: delivery, merchantID: sku.MerchantID,
 		})
+	}
+
+	// 实物订单必须有收货地址：addressID 缺省取默认地址，没有地址直接拒（400）。
+	// 排在扣库存之前 —— 地址不合法时不能先动库存再靠回滚补救。
+	// 数字资源订单没有物流，不要求地址，快照保持空串。
+	var shipping orderShipping
+	if checkoutDelivery == DeliveryPhysical {
+		shipping, err = resolveShippingAddressTx(ctx, q, userID, addressID)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// Reserve physical inventory only after every line has passed delivery-type checks.
@@ -204,12 +234,16 @@ func (s *Service) CreateOrder(
 
 	now := time.Now()
 	order, err := q.CreateOrder(ctx, repo.CreateOrderParams{
-		OrderNo:        newOrderNo(now),
-		UserID:         userID,
-		TotalCents:     total,
-		IdempotencyKey: nullIfEmpty(idempotencyKey),
-		ExpiresAt:      pgtypeTimestamptz(now.Add(s.PendingTTL)),
-		Status:         string(status),
+		OrderNo:         newOrderNo(now),
+		UserID:          userID,
+		MerchantID:      pgUUID(orderMerchantID),
+		TotalCents:      total,
+		IdempotencyKey:  nullIfEmpty(idempotencyKey),
+		ExpiresAt:       pgtypeTimestamptz(now.Add(s.PendingTTL)),
+		Status:          string(status),
+		ShippingName:    shipping.Name,
+		ShippingPhone:   shipping.Phone,
+		ShippingAddress: shipping.Address,
 	})
 	if err != nil {
 		// 并发重复提交：唯一约束兜底。回滚后读回已经建好的那一单。
@@ -285,7 +319,12 @@ func (s *Service) GetOrder(ctx context.Context, userID, orderID string) (*OrderV
 	if err != nil {
 		return nil, fmt.Errorf("查询订单明细失败: %w", err)
 	}
-	return &OrderView{Order: order, Items: items}, nil
+	// 订单详情的评价列表：前端按 order_item_id 判断哪些明细已评，并展示已评内容。
+	reviews, err := s.ListOrderReviews(ctx, order.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &OrderView{Order: order, Items: items, Reviews: reviews}, nil
 }
 
 // ============ 支付 ============
@@ -403,10 +442,23 @@ func (s *Service) HandleNotify(ctx context.Context, body []byte, headers http.He
 		return nil, fmt.Errorf("写入支付事件失败: %w", err)
 	}
 
-	order, err = q.MarkOrderPaid(ctx, ev.OutTradeNo)
+	// 状态改写走唯一入口 TransitionOrder（CAS by from_status）。
+	// 先过状态机：订单已不在 CREATED / PENDING_PAYMENT 时（已被重复回调、已取消）直接按
+	// 幂等/非待支付返回 Handled=false，与原先 MarkOrderPaid 无返回行语义一致。
+	if _, terr := domain.OrderStatus(order.Status).TransitionTo(domain.OrderPaid); terr != nil {
+		_ = tx.Rollback(ctx)
+		s.Logger().Warn("支付回调到达时订单不在待支付状态",
+			"order_no", order.OrderNo, "status", order.Status, "transaction_id", ev.TransactionID)
+		return &NotifyResult{Handled: false, OrderNo: order.OrderNo, Status: order.Status}, nil
+	}
+	order, err = q.TransitionOrder(ctx, repo.TransitionOrderParams{
+		ID:         order.ID,
+		FromStatus: order.Status,
+		ToStatus:   string(domain.OrderPaid),
+	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			// 事件是新的，但订单已不在待支付状态（已被别的交易支付/已取消）。
+			// 事件是新的，但订单并发下已离开待支付状态（已被别的交易支付/已取消）。
 			// 回滚事件插入，保持"事件与状态变更同生共死"。
 			_ = tx.Rollback(ctx)
 			cur, cerr := s.Q.GetOrderByOrderNo(ctx, ev.OutTradeNo)

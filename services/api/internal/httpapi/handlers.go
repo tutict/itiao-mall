@@ -159,6 +159,16 @@ func (h *coreHandler) GetMe(ctx context.Context, _ gen.GetMeRequestObject) (gen.
 
 // ---------- 商品 ----------
 
+// optionalUserID 取可选的登录用户：公开端点在带合法 token 时也会注入 claims
+// （见 authGate 的公开路径分支），用它计算 is_favorited 这类"随登录态变化"的字段。
+// 匿名或 token 无效时返回空串。
+func optionalUserID(ctx context.Context) string {
+	if claims, ok := auth.FromContext(ctx); ok {
+		return claims.UserID
+	}
+	return ""
+}
+
 func (h *coreHandler) ListProducts(ctx context.Context, req gen.ListProductsRequestObject) (gen.ListProductsResponseObject, error) {
 	page := derefInt32(req.Params.Page, 1)
 	pageSize := derefInt32(req.Params.PageSize, 20)
@@ -167,9 +177,19 @@ func (h *coreHandler) ListProducts(ctx context.Context, req gen.ListProductsRequ
 	if err != nil {
 		return nil, err
 	}
+	// 评价聚合随行返回（rating_avg/rating_count）；收藏态只对当前登录用户查一次，
+	// 匿名不查库、恒为 false。
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	favorited, err := h.svc.FavoriteProductIDs(ctx, optionalUserID(ctx), ids)
+	if err != nil {
+		return nil, err
+	}
 	items := make([]gen.ProductSummary, 0, len(rows))
 	for _, r := range rows {
-		items = append(items, toGenProductSummary(r))
+		items = append(items, toGenProductSummary(r, favorited[r.ID]))
 	}
 	return gen.ListProducts200JSONResponse{
 		Items:    items,
@@ -184,7 +204,11 @@ func (h *coreHandler) GetProduct(ctx context.Context, req gen.GetProductRequestO
 	if err != nil {
 		return nil, err
 	}
-	return gen.GetProduct200JSONResponse(toGenProductDetail(p, skus)), nil
+	favorited, err := h.svc.IsFavorite(ctx, optionalUserID(ctx), p.ID)
+	if err != nil {
+		return nil, err
+	}
+	return gen.GetProduct200JSONResponse(toGenProductDetail(p, skus, favorited)), nil
 }
 
 // ---------- 购物车 ----------
@@ -254,8 +278,12 @@ func (h *coreHandler) CreateOrder(ctx context.Context, req gen.CreateOrderReques
 	if req.Params.IdempotencyKey != nil {
 		idempotencyKey = *req.Params.IdempotencyKey
 	}
+	addressID := ""
+	if req.Body.AddressId != nil {
+		addressID = req.Body.AddressId.String()
+	}
 
-	view, err := h.svc.CreateOrder(ctx, claims.UserID, idempotencyKey, lines)
+	view, err := h.svc.CreateOrderWithAddress(ctx, claims.UserID, idempotencyKey, lines, addressID)
 	if err != nil {
 		return nil, err
 	}

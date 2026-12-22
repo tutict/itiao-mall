@@ -243,6 +243,26 @@ func TestMerchantProduct_CrossTenantIsolation(t *testing.T) {
 		t.Fatalf("A 的商品被 B 改了：title=%q status=%s", after.Title, after.Status)
 	}
 	_ = adminID
+
+	// ★ B 也有自己的商品时，列表必须**恰好只含 B 自己的**。
+	// 上面那步 B 没有商品，CountMerchantProducts 返回 0 后 service 直接短路返回，
+	// 列表 SQL 即使漏掉 merchant_id 条件（变异 M25）也不会被执行到 —— 旧断言因此全绿。
+	if _, err := svc.CreateProduct(ctx, merchantB, sampleProduct("B店的商品")); err != nil {
+		t.Fatalf("B 创建失败: %v", err)
+	}
+	views, total, err = svc.ListMerchantProducts(ctx, merchantB, "", 1, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 这里是唯一能让漏掉 merchant_id 的列表查询暴露出来的形态：
+	// total 由 Count 正确算出 1（不短路），而列表查询若漏条件会把 A 的商品也带回来。
+	if total != 1 || len(views) != 1 || views[0].MerchantID != merchantB {
+		got := make([]string, 0, len(views))
+		for _, v := range views {
+			got = append(got, v.ID+"@"+v.MerchantID)
+		}
+		t.Fatalf("B 的列表应只有自己的 1 个商品，实际 total=%d len=%d: %v", total, len(views), got)
+	}
 }
 
 // ---------- 状态流转 ----------

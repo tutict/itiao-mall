@@ -73,3 +73,12 @@ func (*Mock) ParseNotify(_ context.Context, body []byte, _ http.Header) (NotifyE
 		},
 	}, nil
 }
+
+// Refund 是 mock 渠道退款：总是成功，退款单号由 refund_no 派生（天然幂等）。
+func (*Mock) Refund(_ context.Context, in RefundInput) (RefundOutput, error) {
+	return RefundOutput{
+		Provider:         "mock",
+		ProviderRefundID: "mock_refund_" + in.RefundNo,
+		Success:          true,
+	}, nil
+}

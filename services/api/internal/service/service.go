@@ -105,9 +105,12 @@ type OrderLineInput struct {
 }
 
 // OrderView 是订单及其明细。
+// Reviews 仅在用户侧订单详情/列表里填充（按 order_item_id 标记已评明细）；
+// 商户侧与下单/流转响应可以留空 —— 契约里 reviews 是可选字段。
 type OrderView struct {
-	Order repo.Order
-	Items []repo.OrderItem
+	Order   repo.Order
+	Items   []repo.OrderItem
+	Reviews []ReviewView
 }
 
 // ---- 通用小工具 ----
@@ -175,11 +178,17 @@ func normalizePage(page, pageSize int32) (limit, offset int32) {
 	case pageSize > 100:
 		pageSize = 100
 	}
-	// 先除后乘：page-1 的上限是 (math.MaxInt32-1)/pageSize，乘回去就不可能溢出。
-	// 这样算出的 maxPage 本身就是可表示的最大页码，不需要再单独判溢出。
-	maxPage := math.MaxInt32/pageSize + 1
-	if page > maxPage {
-		page = maxPage
+	// 先除后乘：page-1 的上限是 MaxInt32/pageSize，乘回去就不可能溢出。
+	//
+	// ★ 不能在 int32 里算 `MaxInt32/pageSize + 1`：pageSize=1 时它就是
+	//   MaxInt32 + 1，直接回绕成负的 maxPage，随后任何 page 都被夹成负数，
+	//   offset 再回绕成一个看似合法（正数）的巨大值 —— 查询永远空集，
+	//   而"offset 不能为负"的守卫看不出来。所以改成比较 page-1。
+	maxOffsetPages := int32(math.MaxInt32) / pageSize
+	if page-1 > maxOffsetPages {
+		// 只有 maxOffsetPages < MaxInt32 时才会进这里，+1 不会溢出；
+		// pageSize=1 时 maxOffsetPages==MaxInt32，任何 page-1 都不大于它。
+		page = maxOffsetPages + 1
 	}
 	return pageSize, (page - 1) * pageSize
 }

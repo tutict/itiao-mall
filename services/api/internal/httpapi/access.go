@@ -179,7 +179,11 @@ func buildRoutePolicy(paymentProvider string, reg *modules.Registry) []access {
 		// 用户端业务。刻意只放 user —— 商户账号去加购物车、下单没有业务意义，
 		// 放进来只会让「这个 token 到底能干什么」变模糊，也让越权测试多一堆无意义的组合。
 		{level: levelRoles, prefix: "/api/v1/cart", roles: []string{auth.RoleUser}},
+		{level: levelRoles, prefix: "/api/v1/addresses", roles: []string{auth.RoleUser}},
 		{level: levelRoles, prefix: "/api/v1/orders", roles: []string{auth.RoleUser}},
+		// 收藏是用户个人数据（/favorites 列表与 PUT/DELETE /favorites/{productId}），
+		// 整段只给 user —— 商户/管理员没有"收藏商品"这个业务动作。
+		{level: levelRoles, prefix: "/api/v1/favorites", roles: []string{auth.RoleUser}},
 
 		// 商户端业务。
 		//

@@ -21,7 +21,10 @@ const (
 	actRefresh       = ratelimit.Action("refresh")
 	actLogout        = ratelimit.Action("logout")
 	actCart          = ratelimit.Action("cart.write")
+	actAddress       = ratelimit.Action("address.write")
 	actOrder         = ratelimit.Action("order.write")
+	// 收藏也是用户写操作（收藏/取消收藏），列表读取共用同一前缀，与 cart 同档。
+	actFavorite      = ratelimit.Action("favorite.write")
 	actProductRead   = ratelimit.Action("product.read")
 	actMe            = ratelimit.Action("me.read")
 	actMerchantWrite = ratelimit.Action("merchant.write")
@@ -118,8 +121,14 @@ func ratePolicy(authDefaults ratelimit.Defaults) []rateRule {
 		// 写：购物车与下单。刷单脚本会先疯狂加购，所以这两个用写档的默认值。
 		{prefix: "/api/v1/cart",
 			policy: ratelimit.Policy{Scope: ratelimit.ScopeWrite, Action: actCart}},
+		{prefix: "/api/v1/addresses",
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeWrite, Action: actAddress}},
 		{prefix: "/api/v1/orders",
 			policy: ratelimit.Policy{Scope: ratelimit.ScopeWrite, Action: actOrder}},
+		// 收藏：GET 列表 + PUT/DELETE 收藏一并走写档。与 /api/v1/orders/{id}/reviews、
+		// /api/v1/products/{id}/reviews 不同 —— 后两者分别复用 orders/products 前缀规则。
+		{prefix: "/api/v1/favorites",
+			policy: ratelimit.Policy{Scope: ratelimit.ScopeWrite, Action: actFavorite}},
 
 		// 商户与平台后台。阈值给写档默认值即可：这两个端的使用者数量少、
 		// 行为规律，不需要额外收紧。

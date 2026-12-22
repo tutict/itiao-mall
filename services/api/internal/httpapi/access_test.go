@@ -47,6 +47,7 @@ func TestRoutePolicy_AccessMatrix(t *testing.T) {
 		{"商户注册", http.MethodPost, "/api/v1/auth/merchant/register", levelPublic, "注册必须匿名可访问"},
 		{"商品列表", http.MethodGet, "/api/v1/products", levelPublic, "未登录也要能逛"},
 		{"商品详情", http.MethodGet, "/api/v1/products/abc", levelPublic, "同上"},
+		{"商品评价列表", http.MethodGet, "/api/v1/products/abc/reviews", levelPublic, "评价可匿名浏览"},
 
 		// ---- 任意已登录 ----
 		{"我的信息", http.MethodGet, "/api/v1/me", levelAnyRole, "三个角色都要看自己"},
@@ -56,12 +57,28 @@ func TestRoutePolicy_AccessMatrix(t *testing.T) {
 		{"加购", http.MethodPut, "/api/v1/cart/items/x", levelRoles, "只有 user"},
 		{"下单", http.MethodPost, "/api/v1/orders", levelRoles, "只有 user"},
 		{"支付", http.MethodPost, "/api/v1/orders/x/pay", levelRoles, "只有 user"},
+		{"取消订单", http.MethodPost, "/api/v1/orders/x/cancel", levelRoles, "只有 user"},
+		{"确认收货", http.MethodPost, "/api/v1/orders/x/confirm", levelRoles, "只有 user"},
+		{"申请退款", http.MethodPost, "/api/v1/orders/x/refund", levelRoles, "只有 user"},
+		{"查看退款", http.MethodGet, "/api/v1/orders/x/refund", levelRoles, "只有 user"},
+		{"收货地址列表", http.MethodGet, "/api/v1/addresses", levelRoles, "只有 user"},
+		{"新增收货地址", http.MethodPost, "/api/v1/addresses", levelRoles, "只有 user"},
+		{"修改收货地址", http.MethodPut, "/api/v1/addresses/x", levelRoles, "只有 user"},
+		{"删除收货地址", http.MethodDelete, "/api/v1/addresses/x", levelRoles, "只有 user"},
+		{"设为默认地址", http.MethodPost, "/api/v1/addresses/x/default", levelRoles, "只有 user"},
+		{"提交评价", http.MethodPost, "/api/v1/orders/x/reviews", levelRoles, "只有 user"},
+		{"我的收藏", http.MethodGet, "/api/v1/favorites", levelRoles, "只有 user"},
+		{"收藏商品", http.MethodPut, "/api/v1/favorites/x", levelRoles, "只有 user"},
+		{"取消收藏", http.MethodDelete, "/api/v1/favorites/x", levelRoles, "只有 user"},
 
 		// ---- 商户端 ----
 		{"商户商品列表", http.MethodGet, "/api/v1/merchant/products", levelRoles, "只有 merchant"},
 		{"商户改商品", http.MethodPut, "/api/v1/merchant/products/x", levelRoles, "只有 merchant"},
 		{"商户订单", http.MethodGet, "/api/v1/merchant/orders", levelRoles, "只有 merchant"},
+		{"商户订单详情", http.MethodGet, "/api/v1/merchant/orders/x", levelRoles, "只有 merchant"},
 		{"商户发货", http.MethodPost, "/api/v1/merchant/orders/x/ship", levelRoles, "只有 merchant"},
+		{"商户退款列表", http.MethodGet, "/api/v1/merchant/refunds", levelRoles, "只有 merchant"},
+		{"商户裁决退款", http.MethodPost, "/api/v1/merchant/refunds/x/review", levelRoles, "只有 merchant"},
 		{"入驻资料", http.MethodGet, "/api/v1/merchant/profile", levelRoles, "只有 merchant"},
 		{"改入驻资料", http.MethodPut, "/api/v1/merchant/profile", levelRoles, "只有 merchant"},
 
@@ -69,6 +86,8 @@ func TestRoutePolicy_AccessMatrix(t *testing.T) {
 		{"审核商户队列", http.MethodGet, "/api/v1/admin/merchants", levelRoles, "只有 admin"},
 		{"审核商户", http.MethodPost, "/api/v1/admin/merchants/x/review", levelRoles, "只有 admin"},
 		{"审核商品队列", http.MethodGet, "/api/v1/admin/products", levelRoles, "只有 admin"},
+		{"平台退款列表", http.MethodGet, "/api/v1/admin/refunds", levelRoles, "只有 admin"},
+		{"平台裁决退款", http.MethodPost, "/api/v1/admin/refunds/x/review", levelRoles, "只有 admin"},
 
 		// ---- 必须被拒绝 ----
 		{"未登记路径", http.MethodGet, "/api/v1/nonexistent", levelDeny, "fail closed"},
@@ -153,8 +172,14 @@ func TestRoutePolicy_RoleAssignment(t *testing.T) {
 	}{
 		{"/api/v1/cart", []string{auth.RoleUser}},
 		{"/api/v1/cart/items/x", []string{auth.RoleUser}},
+		{"/api/v1/addresses", []string{auth.RoleUser}},
+		{"/api/v1/addresses/x", []string{auth.RoleUser}},
+		{"/api/v1/addresses/x/default", []string{auth.RoleUser}},
 		{"/api/v1/orders", []string{auth.RoleUser}},
 		{"/api/v1/orders/x/pay", []string{auth.RoleUser}},
+		{"/api/v1/orders/x/reviews", []string{auth.RoleUser}},
+		{"/api/v1/favorites", []string{auth.RoleUser}},
+		{"/api/v1/favorites/x", []string{auth.RoleUser}},
 		{"/api/v1/merchant/products", []string{auth.RoleMerchant}},
 		{"/api/v1/merchant/orders", []string{auth.RoleMerchant}},
 		{"/api/v1/merchant/profile", []string{auth.RoleMerchant}},

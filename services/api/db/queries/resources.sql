@@ -18,7 +18,7 @@ RETURNING *;
 
 -- name: GetSkuForOrder :one
 SELECT s.id, s.product_id, s.name, s.price_cents, s.stock, s.created_at, s.updated_at,
-       p.delivery_type
+       p.delivery_type, p.merchant_id
 FROM skus s JOIN products p ON p.id = s.product_id
 WHERE s.id = sqlc.arg('sku_id')::uuid;
 

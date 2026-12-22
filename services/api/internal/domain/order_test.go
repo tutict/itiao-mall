@@ -17,6 +17,9 @@ func TestOrderStatus_ValidTransitions(t *testing.T) {
 		{OrderShipped, OrderCompleted},
 		{OrderShipped, OrderRefunding},
 		{OrderRefunding, OrderRefunded},
+		// 退款被驳回 / 渠道退款失败后恢复原履约状态
+		{OrderRefunding, OrderPaid},
+		{OrderRefunding, OrderShipped},
 	}
 	for _, c := range cases {
 		got, err := c.from.TransitionTo(c.to)

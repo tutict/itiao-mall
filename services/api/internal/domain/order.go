@@ -20,7 +20,8 @@ const (
 //
 //	CREATED → PENDING_PAYMENT → PAID → SHIPPED → COMPLETED
 //	   └──────────────→ CANCELLED（超时/用户取消，释放库存）
-//	PAID → REFUNDING → REFUNDED
+//	PAID / SHIPPED → REFUNDING → REFUNDED
+//	REFUNDING → PAID / SHIPPED（退款驳回或渠道退款失败，订单回到申请前状态）
 //
 // 终态（COMPLETED / CANCELLED / REFUNDED）没有再出去的边。
 var allowedTransitions = map[OrderStatus][]OrderStatus{
@@ -30,8 +31,10 @@ var allowedTransitions = map[OrderStatus][]OrderStatus{
 	OrderShipped:        {OrderCompleted, OrderRefunding},
 	OrderCompleted:      {},
 	OrderCancelled:      {},
-	OrderRefunding:      {OrderRefunded},
-	OrderRefunded:       {},
+	// REFUNDING 的两条回边只用于「退款单被驳回 / 渠道退款失败」的恢复，
+	// 由 service 按退款单的 resume_status 选择；正常成功路径只去 REFUNDED。
+	OrderRefunding: {OrderRefunded, OrderPaid, OrderShipped},
+	OrderRefunded:  {},
 }
 
 // IsTerminal 判断是否终态。

@@ -29,6 +29,7 @@ import (
 	"github.com/tutic/itiao-mall/services/api/internal/resources"
 	"github.com/tutic/itiao-mall/services/api/internal/resources/scanner"
 	resourceStorage "github.com/tutic/itiao-mall/services/api/internal/resources/storage"
+	"github.com/tutic/itiao-mall/services/api/internal/service"
 	"github.com/tutic/itiao-mall/services/api/internal/video"
 )
 
@@ -179,6 +180,16 @@ func runServe(cfg *config.Config, logger *slog.Logger) error {
 	default:
 		payProvider = payment.NewMock()
 	}
+
+	// 超时关单 worker（P0-1）：周期扫描超过 expires_at 仍待支付的订单，
+	// 走唯一状态入口 CAS 取消并释放预占库存。只依赖 PG，挂在服务级 ctx 上随服务退出。
+	// 与支付回调并发时靠 CAS 裁决：回调赢则订单 PAID，worker 跳过；worker 赢则回调回 Handled=false。
+	expirySvc := service.New(service.Deps{
+		Q:      repo.New(pool),
+		Pool:   pool,
+		Logger: logger,
+	})
+	go expirySvc.RunOrderExpiryLoop(ctx, 30*time.Second)
 
 	// ---------- 模块化地基 ----------
 	//

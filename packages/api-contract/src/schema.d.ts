@@ -173,6 +173,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/{productId}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 商品评价列表（公开）
+         * @description 按创建时间倒序分页返回该商品的评价。不暴露评价人身份（无 user_id / 昵称）。
+         *     `total` 即该商品的评价总数，`rating_avg` 为平均分（无评价时为 0）。
+         */
+        get: operations["listProductReviews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/cart": {
         parameters: {
             query?: never;
@@ -208,6 +229,73 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 收货地址列表（默认地址在前）
+         * @description 仅返回当前登录用户自己的地址。
+         */
+        get: operations["listAddresses"];
+        put?: never;
+        /**
+         * 新增收货地址
+         * @description 第一条地址会自动成为默认地址（忽略 `is_default: false`）。
+         *     传 `is_default: true` 会把原默认地址取消默认。每个用户最多 20 条。
+         */
+        post: operations["createAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/addresses/{addressId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 修改收货地址（不改变默认标记）
+         * @description 只更新地址内容，默认地址只能通过新增（`is_default`）、设默认或删除默认后的自动提升改变。
+         *     非本人地址一律 404（不泄露存在性）。
+         */
+        put: operations["updateAddress"];
+        post?: never;
+        /**
+         * 删除收货地址
+         * @description 删除默认地址时，会把剩余地址中最新的一条自动设为默认；历史订单保存的是快照，不受影响。
+         */
+        delete: operations["deleteAddress"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/addresses/{addressId}/default": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 设为默认收货地址 */
+        post: operations["setDefaultAddress"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/orders": {
         parameters: {
             query?: never;
@@ -222,6 +310,11 @@ export interface paths {
          * 下单
          * @description 下单会以「条件更新」方式预占库存：`UPDATE skus SET stock = stock - n WHERE id = ? AND stock >= n`。
          *     影响行数为 0 即库存不足，返回 409。整个下单在一个事务里完成。
+         *
+         *     实物订单必须带收货地址：传 `address_id` 用指定地址（非本人地址回 404），
+         *     不传则取用户的默认地址；没有任何地址时回 400。所选地址的收货人、手机号、
+         *     完整地址会在下单时**快照**进订单（`shipping_*`），之后修改地址簿不影响历史订单。
+         *     数字资源订单不需要收货地址（传了也会忽略）。
          *
          *     传 `Idempotency-Key` 头可保证重复提交只生成一单。
          */
@@ -968,6 +1061,258 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/orders/{orderId}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 取消待支付订单
+         * @description 仅 `CREATED` / `PENDING_PAYMENT` 可取消。同事务释放实物库存；
+         *     数字资源下单时未扣库存，无需释放。重复取消返回 409。
+         */
+        post: operations["cancelOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{orderId}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认收货
+         * @description 仅 `SHIPPED` 可确认收货，流转为 `COMPLETED`。
+         */
+        post: operations["confirmOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{orderId}/refund": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 订单最近一次退款申请 */
+        get: operations["getOrderRefund"];
+        put?: never;
+        /**
+         * 申请整单退款
+         * @description 仅 `PAID` / `SHIPPED` 可申请；整单全额退款。申请后订单进入 `REFUNDING`。
+         *     同一订单已有进行中的退款时返回已有申请（不重复创建）。
+         */
+        post: operations["requestOrderRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/orders/{orderId}/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 评价已完成订单中的一条商品明细
+         * @description 仅订单状态为 `COMPLETED` 时可评，且只能评价本人订单。
+         *     一条订单明细只能评价一次（`order_item_id` 唯一）；重复提交回 409。
+         *     评分 1–5 星，内容可为空、最长 1000 字。
+         *     非本人订单 / 明细不属于该订单一律 404（不泄露存在性）。
+         */
+        post: operations["createOrderReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/favorites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 我的收藏列表
+         * @description 按收藏时间倒序分页返回当前用户收藏的实物商品。
+         */
+        get: operations["listFavorites"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/favorites/{productId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * 收藏商品（幂等）
+         * @description 重复收藏不报错、不刷新收藏时间。商品不存在或为数字资源（不在商品目录）回 404。
+         */
+        put: operations["addFavorite"];
+        post?: never;
+        /**
+         * 取消收藏（幂等）
+         * @description 未收藏过也返回 200（`favorited=false`），不报错。
+         */
+        delete: operations["removeFavorite"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/merchant/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 商户订单列表 */
+        get: operations["listMerchantOrders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/merchant/orders/{orderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 商户订单详情（仅本商户订单） */
+        get: operations["getMerchantOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/merchant/orders/{orderId}/ship": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 商户发货
+         * @description 仅本商户的 `PAID` 订单可发货，流转为 `SHIPPED` 并记录物流信息。
+         */
+        post: operations["shipMerchantOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/merchant/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 商户退款申请列表 */
+        get: operations["listMerchantRefunds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/merchant/refunds/{refundId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 商户裁决退款申请 */
+        post: operations["reviewMerchantRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 平台退款申请列表 */
+        get: operations["listAdminRefunds"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/refunds/{refundId}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 平台裁决退款申请 */
+        post: operations["reviewAdminRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1291,6 +1636,15 @@ export interface components {
             price_cents: components["schemas"]["Money"];
             /** @enum {string} */
             status: "DRAFT" | "PENDING_REVIEW" | "ON_SALE" | "OFF_SALE" | "REJECTED";
+            /**
+             * Format: double
+             * @description 平均评分（0–5，无评价时为 0）
+             */
+            rating_avg: number;
+            /** @description 评价条数 */
+            rating_count: number;
+            /** @description 当前登录用户是否已收藏；匿名请求恒为 false */
+            is_favorited: boolean;
         };
         Sku: {
             /** Format: uuid */
@@ -1334,6 +1688,43 @@ export interface components {
         };
         CreateOrderRequest: {
             items: components["schemas"]["CreateOrderItem"][];
+            /**
+             * Format: uuid
+             * @description 收货地址 ID（P0-7）。实物订单必填（缺省时取默认地址）；数字资源订单忽略。
+             */
+            address_id?: string;
+        };
+        Address: {
+            /** Format: uuid */
+            id: string;
+            recipient_name: string;
+            phone: string;
+            /** @description 省市区（可为空） */
+            region: string;
+            /** @description 街道门牌等详细地址 */
+            detail: string;
+            is_default: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        AddressList: {
+            items: components["schemas"]["Address"][];
+        };
+        CreateAddressRequest: {
+            recipient_name: string;
+            phone: string;
+            region?: string;
+            detail: string;
+            /** @description 新用户的第一条地址无论如何都会成为默认地址。 */
+            is_default?: boolean;
+        };
+        UpdateAddressRequest: {
+            recipient_name: string;
+            phone: string;
+            region?: string;
+            detail: string;
         };
         CreateOrderItem: {
             /** Format: uuid */
@@ -1341,6 +1732,11 @@ export interface components {
             qty: number;
         };
         OrderItem: {
+            /**
+             * Format: uuid
+             * @description 订单明细 ID（评价时作为 order_item_id 提交）
+             */
+            id: string;
             /** Format: uuid */
             sku_id: string;
             title_snapshot: string;
@@ -1359,7 +1755,23 @@ export interface components {
             paid_at?: string | null;
             /** Format: date-time */
             created_at: string;
+            /**
+             * Format: uuid
+             * @description 订单归属商户（一单只属于一个商户；历史混合商户订单可能缺省）
+             */
+            merchant_id?: string;
+            shipping_name?: string;
+            shipping_phone?: string;
+            shipping_address?: string;
+            shipping_carrier?: string;
+            shipping_tracking_no?: string;
+            /** Format: date-time */
+            shipped_at?: string | null;
+            /** Format: date-time */
+            completed_at?: string | null;
             items: components["schemas"]["OrderItem"][];
+            /** @description 本单已有的商品评价（按 order_item_id 对应到明细） */
+            reviews?: components["schemas"]["ProductReview"][];
         };
         OrderPage: {
             items: components["schemas"]["Order"][];
@@ -1527,6 +1939,105 @@ export interface components {
         ModuleRuleList: {
             items: components["schemas"]["ModuleRule"][];
         };
+        /**
+         * @description 退款单状态机：
+         *       REQUESTED ──商户/平台同意──> PROCESSING ──渠道退款成功──> SUCCEEDED
+         *          │                              └──渠道退款失败──> FAILED
+         *          └──驳回──> REJECTED
+         *     REQUESTED / PROCESSING 期间订单处于 REFUNDING；SUCCEEDED 后订单 REFUNDED
+         *     （同事务触发器撤销数字资源权益）；REJECTED / FAILED 后订单回到申请前的状态。
+         * @enum {string}
+         */
+        OrderRefundStatus: "REQUESTED" | "PROCESSING" | "SUCCEEDED" | "REJECTED" | "FAILED";
+        /**
+         * @description 退款裁决：`APPROVE` 同意并调用渠道退款；`REJECT` 驳回（必须给理由）。
+         * @enum {string}
+         */
+        RefundDecision: "APPROVE" | "REJECT";
+        RequestRefundRequest: {
+            /** @description 申请退款的原因，必填 */
+            reason: string;
+        };
+        ReviewRefundRequest: {
+            decision: components["schemas"]["RefundDecision"];
+            /** @description decision=REJECT 时必填 */
+            reject_reason?: string;
+        };
+        ShipOrderRequest: {
+            /** @description 承运商名称（如 顺丰、中通） */
+            carrier: string;
+            /** @description 物流单号 */
+            tracking_no: string;
+        };
+        OrderRefund: {
+            /** Format: uuid */
+            id: string;
+            refund_no: string;
+            /** Format: uuid */
+            order_id: string;
+            /** Format: uuid */
+            merchant_id: string;
+            amount_cents: components["schemas"]["Money"];
+            status: components["schemas"]["OrderRefundStatus"];
+            reason: string;
+            reject_reason?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            reviewed_at?: string | null;
+            /** Format: date-time */
+            completed_at?: string | null;
+        };
+        OrderRefundPage: {
+            items: components["schemas"]["OrderRefund"][];
+            total: number;
+            page: number;
+            page_size: number;
+        };
+        ProductReview: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            order_item_id: string;
+            /** Format: uuid */
+            product_id: string;
+            rating: number;
+            content: string;
+            /** @description 购买时的规格名快照（订单视图里可能省略） */
+            sku_name?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        ProductReviewPage: {
+            items: components["schemas"]["ProductReview"][];
+            total: number;
+            page: number;
+            page_size: number;
+            /** Format: double */
+            rating_avg: number;
+        };
+        CreateReviewRequest: {
+            /** Format: uuid */
+            order_item_id: string;
+            rating: number;
+            content?: string;
+        };
+        FavoriteState: {
+            /** Format: uuid */
+            product_id: string;
+            favorited: boolean;
+        };
+        FavoriteItem: {
+            product: components["schemas"]["ProductSummary"];
+            /** Format: date-time */
+            favorited_at: string;
+        };
+        FavoritePage: {
+            items: components["schemas"]["FavoriteItem"][];
+            total: number;
+            page: number;
+            page_size: number;
+        };
     };
     responses: {
         /** @description 错误响应（RFC7807 风格） */
@@ -1543,6 +2054,8 @@ export interface components {
         ProductId: string;
         SkuId: string;
         OrderId: string;
+        RefundId: string;
+        AddressId: string;
         /** @description 商户的用户 ID（merchant_profiles.user_id） */
         MerchantId: string;
         /**
@@ -1773,6 +2286,32 @@ export interface operations {
             default: components["responses"]["Problem"];
         };
     };
+    listProductReviews: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                productId: components["parameters"]["ProductId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 商品评价分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductReviewPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
     getCart: {
         parameters: {
             query?: never;
@@ -1839,6 +2378,123 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Cart"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAddresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 收货地址列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddressList"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description 新增后的地址 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Address"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    updateAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAddressRequest"];
+            };
+        };
+        responses: {
+            /** @description 修改后的地址 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Address"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    deleteAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已删除 */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    setDefaultAddress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                addressId: components["parameters"]["AddressId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 设为默认后的地址 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Address"];
                 };
             };
             default: components["responses"]["Problem"];
@@ -2929,6 +3585,378 @@ export interface operations {
                 };
                 content: {
                     "application/octet-stream": string;
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    cancelOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消的订单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    confirmOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已完成的订单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getOrderRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 退款申请 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderRefund"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    requestOrderRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequestRefundRequest"];
+            };
+        };
+        responses: {
+            /** @description 退款申请 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderRefund"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    createOrderReview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description 评价已创建 */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductReview"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listFavorites: {
+        parameters: {
+            query?: {
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 收藏分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavoritePage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    addFavorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: components["parameters"]["ProductId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已收藏 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavoriteState"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    removeFavorite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                productId: components["parameters"]["ProductId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已取消收藏 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FavoriteState"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listMerchantOrders: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["OrderStatus"];
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 订单分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    getMerchantOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 订单详情 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    shipMerchantOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orderId: components["parameters"]["OrderId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ShipOrderRequest"];
+            };
+        };
+        responses: {
+            /** @description 已发货订单 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Order"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listMerchantRefunds: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["OrderRefundStatus"];
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 退款申请分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderRefundPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    reviewMerchantRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refundId: components["parameters"]["RefundId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRefundRequest"];
+            };
+        };
+        responses: {
+            /** @description 裁决后的退款申请 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderRefund"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    listAdminRefunds: {
+        parameters: {
+            query?: {
+                status?: components["schemas"]["OrderRefundStatus"];
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 退款申请分页 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderRefundPage"];
+                };
+            };
+            default: components["responses"]["Problem"];
+        };
+    };
+    reviewAdminRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refundId: components["parameters"]["RefundId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRefundRequest"];
+            };
+        };
+        responses: {
+            /** @description 裁决后的退款申请 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderRefund"];
                 };
             };
             default: components["responses"]["Problem"];

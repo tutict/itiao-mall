@@ -37,6 +37,11 @@ func TestNormalizePage_ClampsToValidRange(t *testing.T) {
 		{"page=int32 极值夹到最大可表示页", 2147483647, 20, 20, 2147483640},
 		{"page=int32 极值 + pageSize=100", 2147483647, 100, 100, 2147483600},
 		{"page=1000000 不溢出", 1000000, 100, 100, 99999900},
+		// pageSize=1 时旧实现算 MaxInt32/1+1 会在 int32 回绕成负数，
+		// 把任意页夹成负页、offset 回绕成巨大正数（查询恒为空）。回归钉死。
+		{"page=2 且 pageSize=1", 2, 1, 1, 1},
+		{"page=100 且 pageSize=1", 100, 1, 1, 99},
+		{"page=int32 极值且 pageSize=1", 2147483647, 1, 1, 2147483646},
 	}
 
 	for _, tc := range cases {

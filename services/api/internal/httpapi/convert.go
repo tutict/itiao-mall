@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	openapi_types "github.com/oapi-codegen/runtime/types"
 
 	"github.com/tutic/itiao-mall/services/api/internal/httpapi/gen"
@@ -76,16 +77,21 @@ func toGenSession(s *service.Session) gen.AuthSession {
 	}
 }
 
-func toGenProductSummary(row repo.ListProductsRow) gen.ProductSummary {
+// toGenProductSummary 把列表行翻成商品摘要。isFavorited 由调用方按当前登录态注入
+// （匿名恒为 false）—— service 层不依赖 HTTP/claims。
+func toGenProductSummary(row repo.ListProductsRow, isFavorited bool) gen.ProductSummary {
 	cat := row.Category
 	cover := row.CoverUrl
 	return gen.ProductSummary{
-		Id:         toUUID(row.ID),
-		Title:      row.Title,
-		CoverUrl:   &cover,
-		Category:   &cat,
-		PriceCents: gen.Money(row.MinPriceCents),
-		Status:     gen.ProductSummaryStatus(row.Status),
+		Id:          toUUID(row.ID),
+		Title:       row.Title,
+		CoverUrl:    &cover,
+		Category:    &cat,
+		PriceCents:  gen.Money(row.MinPriceCents),
+		Status:      gen.ProductSummaryStatus(row.Status),
+		RatingAvg:   row.RatingAvg,
+		RatingCount: int(row.RatingCount),
+		IsFavorited: isFavorited,
 	}
 }
 
@@ -100,7 +106,7 @@ func toGenSku(s repo.Sku) gen.Sku {
 }
 
 // toGenProductDetail 的展示价取所有 SKU 里的最低价，与列表页口径保持一致。
-func toGenProductDetail(p repo.Product, skus []repo.Sku) gen.ProductDetail {
+func toGenProductDetail(p repo.GetProductByIDRow, skus []repo.Sku, isFavorited bool) gen.ProductDetail {
 	var minPrice int64
 	for i, s := range skus {
 		if i == 0 || s.PriceCents < minPrice {
@@ -121,6 +127,9 @@ func toGenProductDetail(p repo.Product, skus []repo.Sku) gen.ProductDetail {
 		Category:    &cat,
 		PriceCents:  gen.Money(minPrice),
 		Status:      gen.ProductDetailStatus(p.Status),
+		RatingAvg:   p.RatingAvg,
+		RatingCount: int(p.RatingCount),
+		IsFavorited: isFavorited,
 		Skus:        genSkus,
 	}
 }
@@ -145,6 +154,7 @@ func toGenCart(rows []repo.ListCartItemsRow, total int64) gen.Cart {
 
 func toGenOrderItem(it repo.OrderItem) gen.OrderItem {
 	return gen.OrderItem{
+		Id:             toUUID(it.ID),
 		SkuId:          toUUID(it.SkuID),
 		TitleSnapshot:  it.TitleSnapshot,
 		UnitPriceCents: gen.Money(it.UnitPriceCents),
@@ -290,6 +300,15 @@ func toServiceProductInput(body *gen.MerchantProductRequest) service.ProductInpu
 	return in
 }
 
+// genTimePtr 把 pgtype.Timestamptz 翻成契约里的 nullable date-time。
+func genTimePtr(ts pgtype.Timestamptz) *time.Time {
+	if !ts.Valid {
+		return nil
+	}
+	t := ts.Time
+	return &t
+}
+
 func toGenOrder(v *service.OrderView) gen.Order {
 	items := make([]gen.OrderItem, 0, len(v.Items))
 	for _, it := range v.Items {
@@ -300,14 +319,87 @@ func toGenOrder(v *service.OrderView) gen.Order {
 		t := v.Order.PaidAt.Time
 		paidAt = &t
 	}
-	return gen.Order{
-		Id:         toUUID(v.Order.ID),
-		OrderNo:    v.Order.OrderNo,
-		Status:     gen.OrderStatus(v.Order.Status),
-		TotalCents: gen.Money(v.Order.TotalCents),
-		ExpiresAt:  v.Order.ExpiresAt.Time,
-		PaidAt:     paidAt,
-		CreatedAt:  v.Order.CreatedAt.Time,
-		Items:      items,
+	out := gen.Order{
+		Id:          toUUID(v.Order.ID),
+		OrderNo:     v.Order.OrderNo,
+		Status:      gen.OrderStatus(v.Order.Status),
+		TotalCents:  gen.Money(v.Order.TotalCents),
+		ExpiresAt:   v.Order.ExpiresAt.Time,
+		PaidAt:      paidAt,
+		CreatedAt:   v.Order.CreatedAt.Time,
+		ShippedAt:   genTimePtr(v.Order.ShippedAt),
+		CompletedAt: genTimePtr(v.Order.CompletedAt),
+		Items:       items,
 	}
+	if v.Order.MerchantID.Valid {
+		mid := openapi_types.UUID(v.Order.MerchantID.Bytes)
+		out.MerchantId = &mid
+	}
+	if v.Order.ShippingName != "" {
+		s := v.Order.ShippingName
+		out.ShippingName = &s
+	}
+	if v.Order.ShippingPhone != "" {
+		s := v.Order.ShippingPhone
+		out.ShippingPhone = &s
+	}
+	if v.Order.ShippingAddress != "" {
+		s := v.Order.ShippingAddress
+		out.ShippingAddress = &s
+	}
+	if v.Order.ShippingCarrier != "" {
+		s := v.Order.ShippingCarrier
+		out.ShippingCarrier = &s
+	}
+	if v.Order.ShippingTrackingNo != "" {
+		s := v.Order.ShippingTrackingNo
+		out.ShippingTrackingNo = &s
+	}
+	// 订单评价：只在有评价时输出数组（空数组也省略，减少列表载荷）。
+	if len(v.Reviews) > 0 {
+		reviews := make([]gen.ProductReview, 0, len(v.Reviews))
+		for _, rv := range v.Reviews {
+			reviews = append(reviews, toGenProductReview(rv))
+		}
+		out.Reviews = &reviews
+	}
+	return out
+}
+
+// toGenProductReview 把 service.ReviewView 翻成契约类型。空 sku_name 省略。
+func toGenProductReview(v service.ReviewView) gen.ProductReview {
+	out := gen.ProductReview{
+		Id:          toUUID(v.ID),
+		OrderItemId: toUUID(v.OrderItemID),
+		ProductId:   toUUID(v.ProductID),
+		Rating:      v.Rating,
+		Content:     v.Content,
+		CreatedAt:   v.CreatedAt,
+	}
+	if v.SkuName != "" {
+		s := v.SkuName
+		out.SkuName = &s
+	}
+	return out
+}
+
+// toGenOrderRefund 把退款单翻成契约类型。空串/零值省略，与非必填字段的约定一致。
+func toGenOrderRefund(r repo.OrderRefund) gen.OrderRefund {
+	out := gen.OrderRefund{
+		Id:          toUUID(r.ID),
+		RefundNo:    r.RefundNo,
+		OrderId:     toUUID(r.OrderID),
+		MerchantId:  toUUID(r.MerchantID),
+		AmountCents: gen.Money(r.AmountCents),
+		Reason:      r.Reason,
+		Status:      gen.OrderRefundStatus(r.Status),
+		CreatedAt:   r.CreatedAt.Time,
+		ReviewedAt:  genTimePtr(r.ReviewedAt),
+		CompletedAt: genTimePtr(r.CompletedAt),
+	}
+	if r.RejectReason != "" {
+		rr := r.RejectReason
+		out.RejectReason = &rr
+	}
+	return out
 }

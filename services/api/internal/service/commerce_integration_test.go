@@ -100,11 +100,17 @@ func seedStockFixture(t *testing.T, pool *pgxpool.Pool, stock int32) (skuID, use
 	exec(`INSERT INTO skus (id, product_id, name, price_cents, stock)
 	      VALUES ($1, $2, '守卫规格', 1234, $3)`,
 		skuID, productID, stock)
+	// 实物订单必须有收货地址（P0-7）：测试用户预置一条默认地址，既有用例
+	// 不传 address_id 时走默认地址路径。
+	exec(`INSERT INTO user_addresses (user_id, recipient_name, phone, region, detail, is_default)
+	      VALUES ($1, '测试收货人', '13800138000', '上海市浦东新区', '守卫路 1 号', true)`,
+		userID)
 
 	t.Cleanup(func() {
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
 		// 顺序无关（外键级联已覆盖），显式删干净避免污染后续跑
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM user_addresses WHERE user_id = $1`, userID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM order_items WHERE sku_id = $1`, skuID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM orders WHERE user_id = $1`, userID)
 		_, _ = pool.Exec(cleanupCtx, `DELETE FROM skus WHERE id = $1`, skuID)
@@ -133,11 +139,20 @@ func seedDigitalResourceFixture(t *testing.T, pool *pgxpool.Pool, merchantID, us
 	if _, err := pool.Exec(ctx, `INSERT INTO resources_items
 		(id, merchant_id, product_id, sku_id, status, object_key, original_filename,
 		 content_type, file_size_bytes, sha256, scan_status)
-		VALUES ($1, $2, $3, $4, 'PUBLISHED', 'test-object', 'package.zip',
+		VALUES ($1, $2, $3, $4, 'PUBLISHED', $5, 'package.zip',
 		 'application/zip', 4, repeat('a', 64), 'CLEAN')`,
-		resourceID, merchantID, productID, skuID); err != nil {
+		resourceID, merchantID, productID, skuID, "test-object/"+resourceID); err != nil {
 		t.Fatalf("准备已发布数字资源失败: %v", err)
 	}
+	// 每个用例独立清理：object_key 有唯一约束，不清理会污染后续用例与下一次运行。
+	t.Cleanup(func() {
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM resources_download_audit WHERE resource_id = $1`, resourceID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM resources_download_tickets WHERE resource_id = $1`, resourceID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM resources_entitlements WHERE resource_id = $1`, resourceID)
+		_, _ = pool.Exec(cleanupCtx, `DELETE FROM resources_items WHERE id = $1`, resourceID)
+	})
 	return skuID, resourceID
 }
 
@@ -147,6 +162,11 @@ func TestCreateOrder_DigitalResourceDoesNotReservePhysicalStock(t *testing.T) {
 	userID := uuid.NewString()
 	if _, err := pool.Exec(context.Background(), `INSERT INTO users (id, role, phone, password_hash, nickname)
 		VALUES ($1, 'merchant', $2, 'x', '数字资源商户')`, merchantID, "138"+merchantID[:8]); err != nil {
+		t.Fatal(err)
+	}
+	// 已发布数字资源只有审核通过的商户才能售卖（IsPublishedResourceSKU 联查 merchant_profiles）。
+	if _, err := pool.Exec(context.Background(), `INSERT INTO merchant_profiles (user_id, shop_name, status)
+		VALUES ($1, '数字资源商户', 'APPROVED')`, merchantID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(context.Background(), `INSERT INTO users (id, role, wechat_openid, nickname)
@@ -167,6 +187,11 @@ func TestCreateOrder_DigitalResourceDoesNotReservePhysicalStock(t *testing.T) {
 	}
 	if view.Order.TotalCents != 100 {
 		t.Fatalf("订单金额 = %d，want 100", view.Order.TotalCents)
+	}
+	// 数字资源订单不要求收货地址（这个用户没有任何地址），快照保持空串。
+	if view.Order.ShippingName != "" || view.Order.ShippingPhone != "" || view.Order.ShippingAddress != "" {
+		t.Fatalf("数字资源订单不应写入收货快照: %q / %q / %q",
+			view.Order.ShippingName, view.Order.ShippingPhone, view.Order.ShippingAddress)
 	}
 }
 

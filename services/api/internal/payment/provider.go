@@ -43,6 +43,22 @@ type NotifyEvent struct {
 	Raw           map[string]any
 }
 
+// RefundInput 是渠道退款的入参。金额一律取本地退款单（不信任调用方传来的数字）。
+type RefundInput struct {
+	OrderID     string
+	OrderNo     string
+	RefundNo    string
+	AmountCents int64
+	Reason      string
+}
+
+// RefundOutput 是渠道退款结果。Success=false 表示渠道明确拒绝/失败（不是网络错误）。
+type RefundOutput struct {
+	Provider         string
+	ProviderRefundID string
+	Success          bool
+}
+
 // Provider 是支付端口。
 type Provider interface {
 	// Name 返回 provider 标识，与配置值一致（mock / wechat）。
@@ -52,4 +68,7 @@ type Provider interface {
 	// ParseNotify 解析并校验回调，返回归一化事件。
 	// 真实实现要在这里完成验签与解密 —— 验签失败必须返回错误，绝不能放行。
 	ParseNotify(ctx context.Context, body []byte, headers http.Header) (NotifyEvent, error)
+	// Refund 发起渠道退款。真实渠道必须用 RefundNo 作为商户退款单号（渠道侧幂等键），
+	// 这样同一张退款单重试不会退两次钱。
+	Refund(ctx context.Context, in RefundInput) (RefundOutput, error)
 }

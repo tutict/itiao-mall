@@ -49,15 +49,24 @@ WHERE id = sqlc.arg('sku_id')::uuid;
 -- ============ 订单 ============
 -- status 由调用方传入（取自 domain 状态机），不在 SQL 里硬编码 ——
 -- 这样状态机是生产路径的一部分，而不是只活在测试里。
+-- 收货信息（shipping_name/phone/address）是在下单时从地址簿拷贝的**快照**：
+-- 之后改地址簿不影响历史订单。数字资源订单没有收货地址，三个字段为空串。
 -- name: CreateOrder :one
-INSERT INTO orders (order_no, user_id, status, total_cents, idempotency_key, expires_at)
+INSERT INTO orders (
+    order_no, user_id, merchant_id, status, total_cents, idempotency_key, expires_at,
+    shipping_name, shipping_phone, shipping_address
+)
 VALUES (
     sqlc.arg('order_no'),
     sqlc.arg('user_id')::uuid,
+    sqlc.narg('merchant_id')::uuid,
     sqlc.arg('status')::text,
     sqlc.arg('total_cents')::bigint,
     sqlc.narg('idempotency_key')::text,
-    sqlc.arg('expires_at')
+    sqlc.arg('expires_at'),
+    sqlc.arg('shipping_name')::text,
+    sqlc.arg('shipping_phone')::text,
+    sqlc.arg('shipping_address')::text
 )
 RETURNING *;
 
@@ -108,21 +117,9 @@ SELECT * FROM order_items WHERE order_id = ANY(sqlc.arg('order_ids')::uuid[]) OR
 UPDATE orders SET prepay_id = sqlc.arg('prepay_id'), updated_at = now()
 WHERE id = sqlc.arg('id')::uuid;
 
--- ★ 支付回调改状态用 CAS：只有当前仍在待支付时才改。
--- 影响行数为 0 = 这笔回调是重复的（或订单已取消），据此实现幂等。
--- name: MarkOrderPaid :one
-UPDATE orders
-SET status = 'PAID', paid_at = now(), updated_at = now()
-WHERE order_no = sqlc.arg('order_no')
-  AND status IN ('CREATED', 'PENDING_PAYMENT')
-RETURNING *;
-
--- name: MarkOrderCancelled :one
-UPDATE orders
-SET status = 'CANCELLED', cancelled_at = now(), updated_at = now()
-WHERE id = sqlc.arg('id')::uuid
-  AND status IN ('CREATED', 'PENDING_PAYMENT')
-RETURNING *;
+-- ★ 订单状态改写只有一处：db/queries/fulfillment_refunds.sql 的 TransitionOrder。
+-- 原先这里的 MarkOrderPaid / MarkOrderCancelled 是各自手写 SQL 的分叉点
+-- （一个只认 'CREATED','PENDING_PAYMENT'，另一个根本不校验来源），已删除。
 
 -- name: ListExpiredPendingOrders :many
 SELECT * FROM orders

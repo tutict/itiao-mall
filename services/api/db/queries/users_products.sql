@@ -37,7 +37,12 @@ SELECT
     p.cover_url,
     p.status,
     p.created_at,
-    COALESCE(MIN(s.price_cents), 0)::bigint AS min_price_cents
+    COALESCE(MIN(s.price_cents), 0)::bigint AS min_price_cents,
+    -- 评价聚合用相关子查询而不是 JOIN product_reviews：后者会让每个商品
+    -- 按评价数产生多行，MIN(price_cents) 虽然不受影响，但需要 DISTINCT 去重
+    -- COUNT/AVG，语义更绕。子查询走 idx_product_reviews_product_created。
+    (SELECT COUNT(*) FROM product_reviews r WHERE r.product_id = p.id)::bigint AS rating_count,
+    COALESCE((SELECT AVG(r.rating) FROM product_reviews r WHERE r.product_id = p.id), 0)::float8 AS rating_avg
 FROM products p
 LEFT JOIN skus s ON s.product_id = p.id
 WHERE p.status = 'ON_SALE'
@@ -56,7 +61,26 @@ WHERE p.status = 'ON_SALE'
   AND (sqlc.narg('category')::text IS NULL OR p.category = sqlc.narg('category')::text);
 
 -- name: GetProductByID :one
-SELECT * FROM products WHERE id = sqlc.arg('id')::uuid AND delivery_type = 'PHYSICAL' LIMIT 1;
+SELECT
+    p.id,
+    p.merchant_id,
+    p.title,
+    p.description,
+    p.category,
+    p.cover_url,
+    p.status,
+    p.delivery_type,
+    p.reject_reason,
+    p.submitted_at,
+    p.reviewed_by,
+    p.reviewed_at,
+    p.created_at,
+    p.updated_at,
+    (SELECT COUNT(*) FROM product_reviews r WHERE r.product_id = p.id)::bigint AS rating_count,
+    COALESCE((SELECT AVG(r.rating) FROM product_reviews r WHERE r.product_id = p.id), 0)::float8 AS rating_avg
+FROM products p
+WHERE p.id = sqlc.arg('id')::uuid AND p.delivery_type = 'PHYSICAL'
+LIMIT 1;
 
 -- name: ListSkusByProduct :many
 SELECT * FROM skus WHERE product_id = sqlc.arg('product_id')::uuid ORDER BY price_cents, id;

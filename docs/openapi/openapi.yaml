@@ -36,6 +36,10 @@ tags:
     description: 模块化（模块开关与分域规则，属核心）
   - name: resources
     description: 数字资源（商户上传、扫描审核、授权下载）
+  - name: reviews
+    description: 商品评价（仅已完成订单可评）
+  - name: favorites
+    description: 商品收藏（用户端）
 
 paths:
   /healthz:
@@ -245,6 +249,40 @@ paths:
         default:
           $ref: '#/components/responses/Problem'
 
+  /api/v1/products/{productId}/reviews:
+    get:
+      operationId: listProductReviews
+      summary: 商品评价列表（公开）
+      description: |
+        按创建时间倒序分页返回该商品的评价。不暴露评价人身份（无 user_id / 昵称）。
+        `total` 即该商品的评价总数，`rating_avg` 为平均分（无评价时为 0）。
+      tags: [reviews]
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 商品评价分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductReviewPage'
+        default:
+          $ref: '#/components/responses/Problem'
+
   /api/v1/cart:
     get:
       operationId: getCart
@@ -298,6 +336,99 @@ paths:
         default:
           $ref: '#/components/responses/Problem'
 
+  /api/v1/addresses:
+    get:
+      operationId: listAddresses
+      summary: 收货地址列表（默认地址在前）
+      description: 仅返回当前登录用户自己的地址。
+      tags: [addresses]
+      responses:
+        '200':
+          description: 收货地址列表
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AddressList'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: createAddress
+      summary: 新增收货地址
+      description: |
+        第一条地址会自动成为默认地址（忽略 `is_default: false`）。
+        传 `is_default: true` 会把原默认地址取消默认。每个用户最多 20 条。
+      tags: [addresses]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAddressRequest'
+      responses:
+        '201':
+          description: 新增后的地址
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/addresses/{addressId}:
+    put:
+      operationId: updateAddress
+      summary: 修改收货地址（不改变默认标记）
+      description: |
+        只更新地址内容，默认地址只能通过新增（`is_default`）、设默认或删除默认后的自动提升改变。
+        非本人地址一律 404（不泄露存在性）。
+      tags: [addresses]
+      parameters:
+        - $ref: '#/components/parameters/AddressId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateAddressRequest'
+      responses:
+        '200':
+          description: 修改后的地址
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      operationId: deleteAddress
+      summary: 删除收货地址
+      description: 删除默认地址时，会把剩余地址中最新的一条自动设为默认；历史订单保存的是快照，不受影响。
+      tags: [addresses]
+      parameters:
+        - $ref: '#/components/parameters/AddressId'
+      responses:
+        '204':
+          description: 已删除
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/addresses/{addressId}/default:
+    post:
+      operationId: setDefaultAddress
+      summary: 设为默认收货地址
+      tags: [addresses]
+      parameters:
+        - $ref: '#/components/parameters/AddressId'
+      responses:
+        '200':
+          description: 设为默认后的地址
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Address'
+        default:
+          $ref: '#/components/responses/Problem'
+
   /api/v1/orders:
     get:
       operationId: listOrders
@@ -336,6 +467,11 @@ paths:
       description: |
         下单会以「条件更新」方式预占库存：`UPDATE skus SET stock = stock - n WHERE id = ? AND stock >= n`。
         影响行数为 0 即库存不足，返回 409。整个下单在一个事务里完成。
+
+        实物订单必须带收货地址：传 `address_id` 用指定地址（非本人地址回 404），
+        不传则取用户的默认地址；没有任何地址时回 400。所选地址的收货人、手机号、
+        完整地址会在下单时**快照**进订单（`shipping_*`），之后修改地址簿不影响历史订单。
+        数字资源订单不需要收货地址（传了也会忽略）。
 
         传 `Idempotency-Key` 头可保证重复提交只生成一单。
       tags: [orders]
@@ -1327,6 +1463,345 @@ paths:
               schema: { type: string, format: binary }
         default: { $ref: '#/components/responses/Problem' }
 
+  # ---------------- 订单履约与退款售后 ----------------
+
+  /api/v1/orders/{orderId}/cancel:
+    post:
+      operationId: cancelOrder
+      summary: 取消待支付订单
+      description: |
+        仅 `CREATED` / `PENDING_PAYMENT` 可取消。同事务释放实物库存；
+        数字资源下单时未扣库存，无需释放。重复取消返回 409。
+      tags: [orders]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: 已取消的订单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/orders/{orderId}/confirm:
+    post:
+      operationId: confirmOrder
+      summary: 确认收货
+      description: 仅 `SHIPPED` 可确认收货，流转为 `COMPLETED`。
+      tags: [orders]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: 已完成的订单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/orders/{orderId}/refund:
+    get:
+      operationId: getOrderRefund
+      summary: 订单最近一次退款申请
+      tags: [orders]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: 退款申请
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderRefund'
+        default:
+          $ref: '#/components/responses/Problem'
+    post:
+      operationId: requestOrderRefund
+      summary: 申请整单退款
+      description: |
+        仅 `PAID` / `SHIPPED` 可申请；整单全额退款。申请后订单进入 `REFUNDING`。
+        同一订单已有进行中的退款时返回已有申请（不重复创建）。
+      tags: [orders]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestRefundRequest'
+      responses:
+        '201':
+          description: 退款申请
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderRefund'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/orders/{orderId}/reviews:
+    post:
+      operationId: createOrderReview
+      summary: 评价已完成订单中的一条商品明细
+      description: |
+        仅订单状态为 `COMPLETED` 时可评，且只能评价本人订单。
+        一条订单明细只能评价一次（`order_item_id` 唯一）；重复提交回 409。
+        评分 1–5 星，内容可为空、最长 1000 字。
+        非本人订单 / 明细不属于该订单一律 404（不泄露存在性）。
+      tags: [reviews]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateReviewRequest'
+      responses:
+        '201':
+          description: 评价已创建
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProductReview'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/favorites:
+    get:
+      operationId: listFavorites
+      summary: 我的收藏列表
+      description: 按收藏时间倒序分页返回当前用户收藏的实物商品。
+      tags: [favorites]
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: 收藏分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoritePage'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/favorites/{productId}:
+    put:
+      operationId: addFavorite
+      summary: 收藏商品（幂等）
+      description: |
+        重复收藏不报错、不刷新收藏时间。商品不存在或为数字资源（不在商品目录）回 404。
+      tags: [favorites]
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: 已收藏
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteState'
+        default:
+          $ref: '#/components/responses/Problem'
+    delete:
+      operationId: removeFavorite
+      summary: 取消收藏（幂等）
+      description: 未收藏过也返回 200（`favorited=false`），不报错。
+      tags: [favorites]
+      parameters:
+        - $ref: '#/components/parameters/ProductId'
+      responses:
+        '200':
+          description: 已取消收藏
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FavoriteState'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/merchant/orders:
+    get:
+      operationId: listMerchantOrders
+      summary: 商户订单列表
+      tags: [merchant]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/OrderStatus'
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 订单分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderPage'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/merchant/orders/{orderId}:
+    get:
+      operationId: getMerchantOrder
+      summary: 商户订单详情（仅本商户订单）
+      tags: [merchant]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      responses:
+        '200':
+          description: 订单详情
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/merchant/orders/{orderId}/ship:
+    post:
+      operationId: shipMerchantOrder
+      summary: 商户发货
+      description: 仅本商户的 `PAID` 订单可发货，流转为 `SHIPPED` 并记录物流信息。
+      tags: [merchant]
+      parameters:
+        - $ref: '#/components/parameters/OrderId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ShipOrderRequest'
+      responses:
+        '200':
+          description: 已发货订单
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Order'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/merchant/refunds:
+    get:
+      operationId: listMerchantRefunds
+      summary: 商户退款申请列表
+      tags: [merchant]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/OrderRefundStatus'
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 退款申请分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderRefundPage'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/merchant/refunds/{refundId}/review:
+    post:
+      operationId: reviewMerchantRefund
+      summary: 商户裁决退款申请
+      tags: [merchant]
+      parameters:
+        - $ref: '#/components/parameters/RefundId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewRefundRequest'
+      responses:
+        '200':
+          description: 裁决后的退款申请
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderRefund'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/admin/refunds:
+    get:
+      operationId: listAdminRefunds
+      summary: 平台退款申请列表
+      tags: [admin]
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/OrderRefundStatus'
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: page_size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: 退款申请分页
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderRefundPage'
+        default:
+          $ref: '#/components/responses/Problem'
+
+  /api/v1/admin/refunds/{refundId}/review:
+    post:
+      operationId: reviewAdminRefund
+      summary: 平台裁决退款申请
+      tags: [admin]
+      parameters:
+        - $ref: '#/components/parameters/RefundId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReviewRefundRequest'
+      responses:
+        '200':
+          description: 裁决后的退款申请
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrderRefund'
+        default:
+          $ref: '#/components/responses/Problem'
+
 components:
   securitySchemes:
     bearerAuth:
@@ -1351,6 +1826,20 @@ components:
         format: uuid
     OrderId:
       name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RefundId:
+      name: refundId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AddressId:
+      name: addressId
       in: path
       required: true
       schema:
@@ -1907,7 +2396,7 @@ components:
 
     ProductSummary:
       type: object
-      required: [id, title, price_cents, status]
+      required: [id, title, price_cents, status, rating_avg, rating_count, is_favorited]
       properties:
         id:
           type: string
@@ -1927,6 +2416,16 @@ components:
           # 少写一个值，客户端从本契约生成的 TS 类型就无法表达平台审核中间态 ——
           # 而那正是商户提审后、平台裁决前商品所处的状态。
           enum: [DRAFT, PENDING_REVIEW, ON_SALE, OFF_SALE, REJECTED]
+        rating_avg:
+          type: number
+          format: double
+          description: 平均评分（0–5，无评价时为 0）
+        rating_count:
+          type: integer
+          description: 评价条数
+        is_favorited:
+          type: boolean
+          description: 当前登录用户是否已收藏；匿名请求恒为 false
 
     Sku:
       type: object
@@ -2027,6 +2526,87 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/CreateOrderItem'
+        address_id:
+          type: string
+          format: uuid
+          description: |
+            收货地址 ID（P0-7）。实物订单必填（缺省时取默认地址）；数字资源订单忽略。
+
+    Address:
+      type: object
+      required: [id, recipient_name, phone, region, detail, is_default, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        recipient_name:
+          type: string
+          maxLength: 64
+        phone:
+          type: string
+          maxLength: 20
+        region:
+          type: string
+          maxLength: 128
+          description: 省市区（可为空）
+        detail:
+          type: string
+          maxLength: 256
+          description: 街道门牌等详细地址
+        is_default:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AddressList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Address'
+
+    CreateAddressRequest:
+      type: object
+      required: [recipient_name, phone, detail]
+      properties:
+        recipient_name:
+          type: string
+          maxLength: 64
+        phone:
+          type: string
+          maxLength: 20
+        region:
+          type: string
+          maxLength: 128
+        detail:
+          type: string
+          maxLength: 256
+        is_default:
+          type: boolean
+          description: 新用户的第一条地址无论如何都会成为默认地址。
+
+    UpdateAddressRequest:
+      type: object
+      required: [recipient_name, phone, detail]
+      properties:
+        recipient_name:
+          type: string
+          maxLength: 64
+        phone:
+          type: string
+          maxLength: 20
+        region:
+          type: string
+          maxLength: 128
+        detail:
+          type: string
+          maxLength: 256
 
     CreateOrderItem:
       type: object
@@ -2042,8 +2622,12 @@ components:
 
     OrderItem:
       type: object
-      required: [sku_id, title_snapshot, unit_price_cents, qty]
+      required: [id, sku_id, title_snapshot, unit_price_cents, qty]
       properties:
+        id:
+          type: string
+          format: uuid
+          description: 订单明细 ID（评价时作为 order_item_id 提交）
         sku_id:
           type: string
           format: uuid
@@ -2077,10 +2661,39 @@ components:
         created_at:
           type: string
           format: date-time
+        # ---- 履约与售后（2026-12-22 起；旧客户端可忽略这些字段）----
+        merchant_id:
+          type: string
+          format: uuid
+          description: 订单归属商户（一单只属于一个商户；历史混合商户订单可能缺省）
+        shipping_name:
+          type: string
+        shipping_phone:
+          type: string
+        shipping_address:
+          type: string
+        shipping_carrier:
+          type: string
+        shipping_tracking_no:
+          type: string
+        shipped_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
         items:
           type: array
           items:
             $ref: '#/components/schemas/OrderItem'
+        # ---- 评价（P0-7；仅本人订单视图返回，商户端订单视图省略）----
+        reviews:
+          type: array
+          description: 本单已有的商品评价（按 order_item_id 对应到明细）
+          items:
+            $ref: '#/components/schemas/ProductReview'
 
     OrderPage:
       type: object
@@ -2385,6 +2998,206 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ModuleRule'
+
+    # ---------------- 履约与售后 ----------------
+
+    OrderRefundStatus:
+      type: string
+      description: |
+        退款单状态机：
+          REQUESTED ──商户/平台同意──> PROCESSING ──渠道退款成功──> SUCCEEDED
+             │                              └──渠道退款失败──> FAILED
+             └──驳回──> REJECTED
+        REQUESTED / PROCESSING 期间订单处于 REFUNDING；SUCCEEDED 后订单 REFUNDED
+        （同事务触发器撤销数字资源权益）；REJECTED / FAILED 后订单回到申请前的状态。
+      enum: [REQUESTED, PROCESSING, SUCCEEDED, REJECTED, FAILED]
+
+    RefundDecision:
+      type: string
+      description: 退款裁决：`APPROVE` 同意并调用渠道退款；`REJECT` 驳回（必须给理由）。
+      enum: [APPROVE, REJECT]
+
+    RequestRefundRequest:
+      type: object
+      required: [reason]
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: 申请退款的原因，必填
+
+    ReviewRefundRequest:
+      type: object
+      required: [decision]
+      properties:
+        decision:
+          $ref: '#/components/schemas/RefundDecision'
+        reject_reason:
+          type: string
+          maxLength: 500
+          description: decision=REJECT 时必填
+
+    ShipOrderRequest:
+      type: object
+      required: [carrier, tracking_no]
+      properties:
+        carrier:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: 承运商名称（如 顺丰、中通）
+        tracking_no:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: 物流单号
+
+    OrderRefund:
+      type: object
+      required: [id, refund_no, order_id, merchant_id, amount_cents, status, reason, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        refund_no:
+          type: string
+        order_id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+        amount_cents:
+          $ref: '#/components/schemas/Money'
+        status:
+          $ref: '#/components/schemas/OrderRefundStatus'
+        reason:
+          type: string
+        reject_reason:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+        reviewed_at:
+          type: string
+          format: date-time
+          nullable: true
+        completed_at:
+          type: string
+          format: date-time
+          nullable: true
+
+    OrderRefundPage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/OrderRefund'
+        total:
+          type: integer
+        page:
+          type: integer
+        page_size:
+          type: integer
+
+    # ---- 评价与收藏（P0-7）----
+    ProductReview:
+      type: object
+      required: [id, order_item_id, product_id, rating, content, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        order_item_id:
+          type: string
+          format: uuid
+        product_id:
+          type: string
+          format: uuid
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        content:
+          type: string
+          maxLength: 1000
+        sku_name:
+          type: string
+          description: 购买时的规格名快照（订单视图里可能省略）
+        created_at:
+          type: string
+          format: date-time
+
+    ProductReviewPage:
+      type: object
+      required: [items, total, page, page_size, rating_avg]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProductReview'
+        total:
+          type: integer
+        page:
+          type: integer
+        page_size:
+          type: integer
+        rating_avg:
+          type: number
+          format: double
+
+    CreateReviewRequest:
+      type: object
+      required: [order_item_id, rating]
+      properties:
+        order_item_id:
+          type: string
+          format: uuid
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        content:
+          type: string
+          maxLength: 1000
+
+    FavoriteState:
+      type: object
+      required: [product_id, favorited]
+      properties:
+        product_id:
+          type: string
+          format: uuid
+        favorited:
+          type: boolean
+
+    FavoriteItem:
+      type: object
+      required: [product, favorited_at]
+      properties:
+        product:
+          $ref: '#/components/schemas/ProductSummary'
+        favorited_at:
+          type: string
+          format: date-time
+
+    FavoritePage:
+      type: object
+      required: [items, total, page, page_size]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/FavoriteItem'
+        total:
+          type: integer
+        page:
+          type: integer
+        page_size:
+          type: integer
 
 security:
   - bearerAuth: []

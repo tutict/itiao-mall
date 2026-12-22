@@ -718,7 +718,7 @@ func (q *Queries) GetResourceUploadTarget(ctx context.Context, arg GetResourceUp
 
 const getSkuForOrder = `-- name: GetSkuForOrder :one
 SELECT s.id, s.product_id, s.name, s.price_cents, s.stock, s.created_at, s.updated_at,
-       p.delivery_type
+       p.delivery_type, p.merchant_id
 FROM skus s JOIN products p ON p.id = s.product_id
 WHERE s.id = $1::uuid
 `
@@ -732,6 +732,7 @@ type GetSkuForOrderRow struct {
 	CreatedAt    pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt    pgtype.Timestamptz `json:"updated_at"`
 	DeliveryType string             `json:"delivery_type"`
+	MerchantID   string             `json:"merchant_id"`
 }
 
 func (q *Queries) GetSkuForOrder(ctx context.Context, skuID string) (GetSkuForOrderRow, error) {
@@ -746,6 +747,7 @@ func (q *Queries) GetSkuForOrder(ctx context.Context, skuID string) (GetSkuForOr
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DeliveryType,
+		&i.MerchantID,
 	)
 	return i, err
 }

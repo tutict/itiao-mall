@@ -142,6 +142,33 @@ func (e ModuleStatus) Valid() bool {
 	}
 }
 
+// Defines values for OrderRefundStatus.
+const (
+	OrderRefundStatusFAILED     OrderRefundStatus = "FAILED"
+	OrderRefundStatusPROCESSING OrderRefundStatus = "PROCESSING"
+	OrderRefundStatusREJECTED   OrderRefundStatus = "REJECTED"
+	OrderRefundStatusREQUESTED  OrderRefundStatus = "REQUESTED"
+	OrderRefundStatusSUCCEEDED  OrderRefundStatus = "SUCCEEDED"
+)
+
+// Valid indicates whether the value is a known member of the OrderRefundStatus enum.
+func (e OrderRefundStatus) Valid() bool {
+	switch e {
+	case OrderRefundStatusFAILED:
+		return true
+	case OrderRefundStatusPROCESSING:
+		return true
+	case OrderRefundStatusREJECTED:
+		return true
+	case OrderRefundStatusREQUESTED:
+		return true
+	case OrderRefundStatusSUCCEEDED:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for OrderStatus.
 const (
 	CANCELLED      OrderStatus = "CANCELLED"
@@ -298,6 +325,24 @@ func (e ProductSummaryStatus) Valid() bool {
 	}
 }
 
+// Defines values for RefundDecision.
+const (
+	APPROVE RefundDecision = "APPROVE"
+	REJECT  RefundDecision = "REJECT"
+)
+
+// Valid indicates whether the value is a known member of the RefundDecision enum.
+func (e RefundDecision) Valid() bool {
+	switch e {
+	case APPROVE:
+		return true
+	case REJECT:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ResourceStatus.
 const (
 	ResourceStatusDRAFT          ResourceStatus = "DRAFT"
@@ -373,6 +418,27 @@ func (e UserRole) Valid() bool {
 	}
 }
 
+// Address defines model for Address.
+type Address struct {
+	CreatedAt time.Time `json:"created_at"`
+
+	// Detail 街道门牌等详细地址
+	Detail        string             `json:"detail"`
+	Id            openapi_types.UUID `json:"id"`
+	IsDefault     bool               `json:"is_default"`
+	Phone         string             `json:"phone"`
+	RecipientName string             `json:"recipient_name"`
+
+	// Region 省市区（可为空）
+	Region    string    `json:"region"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AddressList defines model for AddressList.
+type AddressList struct {
+	Items []Address `json:"items"`
+}
+
 // AuthSession defines model for AuthSession.
 type AuthSession struct {
 	AccessToken string `json:"access_token"`
@@ -407,6 +473,17 @@ type CartItem struct {
 	UnitPriceCents Money `json:"unit_price_cents"`
 }
 
+// CreateAddressRequest defines model for CreateAddressRequest.
+type CreateAddressRequest struct {
+	Detail string `json:"detail"`
+
+	// IsDefault 新用户的第一条地址无论如何都会成为默认地址。
+	IsDefault     *bool   `json:"is_default,omitempty"`
+	Phone         string  `json:"phone"`
+	RecipientName string  `json:"recipient_name"`
+	Region        *string `json:"region,omitempty"`
+}
+
 // CreateOrderItem defines model for CreateOrderItem.
 type CreateOrderItem struct {
 	Qty   int                `json:"qty"`
@@ -415,7 +492,9 @@ type CreateOrderItem struct {
 
 // CreateOrderRequest defines model for CreateOrderRequest.
 type CreateOrderRequest struct {
-	Items []CreateOrderItem `json:"items"`
+	// AddressId 收货地址 ID（P0-7）。实物订单必填（缺省时取默认地址）；数字资源订单忽略。
+	AddressId *openapi_types.UUID `json:"address_id,omitempty"`
+	Items     []CreateOrderItem   `json:"items"`
 }
 
 // CreateResourceRequest defines model for CreateResourceRequest.
@@ -425,6 +504,33 @@ type CreateResourceRequest struct {
 	Description *string `json:"description,omitempty"`
 	PriceCents  int64   `json:"price_cents"`
 	Title       string  `json:"title"`
+}
+
+// CreateReviewRequest defines model for CreateReviewRequest.
+type CreateReviewRequest struct {
+	Content     *string            `json:"content,omitempty"`
+	OrderItemId openapi_types.UUID `json:"order_item_id"`
+	Rating      int                `json:"rating"`
+}
+
+// FavoriteItem defines model for FavoriteItem.
+type FavoriteItem struct {
+	FavoritedAt time.Time      `json:"favorited_at"`
+	Product     ProductSummary `json:"product"`
+}
+
+// FavoritePage defines model for FavoritePage.
+type FavoritePage struct {
+	Items    []FavoriteItem `json:"items"`
+	Page     int            `json:"page"`
+	PageSize int            `json:"page_size"`
+	Total    int            `json:"total"`
+}
+
+// FavoriteState defines model for FavoriteState.
+type FavoriteState struct {
+	Favorited bool               `json:"favorited"`
+	ProductId openapi_types.UUID `json:"product_id"`
 }
 
 // Health defines model for Health.
@@ -770,12 +876,25 @@ type Money = int64
 
 // Order defines model for Order.
 type Order struct {
-	CreatedAt time.Time          `json:"created_at"`
-	ExpiresAt time.Time          `json:"expires_at"`
-	Id        openapi_types.UUID `json:"id"`
-	Items     []OrderItem        `json:"items"`
-	OrderNo   string             `json:"order_no"`
-	PaidAt    *time.Time         `json:"paid_at,omitempty"`
+	CompletedAt *time.Time         `json:"completed_at,omitempty"`
+	CreatedAt   time.Time          `json:"created_at"`
+	ExpiresAt   time.Time          `json:"expires_at"`
+	Id          openapi_types.UUID `json:"id"`
+	Items       []OrderItem        `json:"items"`
+
+	// MerchantId 订单归属商户（一单只属于一个商户；历史混合商户订单可能缺省）
+	MerchantId *openapi_types.UUID `json:"merchant_id,omitempty"`
+	OrderNo    string              `json:"order_no"`
+	PaidAt     *time.Time          `json:"paid_at,omitempty"`
+
+	// Reviews 本单已有的商品评价（按 order_item_id 对应到明细）
+	Reviews            *[]ProductReview `json:"reviews,omitempty"`
+	ShippedAt          *time.Time       `json:"shipped_at,omitempty"`
+	ShippingAddress    *string          `json:"shipping_address,omitempty"`
+	ShippingCarrier    *string          `json:"shipping_carrier,omitempty"`
+	ShippingName       *string          `json:"shipping_name,omitempty"`
+	ShippingPhone      *string          `json:"shipping_phone,omitempty"`
+	ShippingTrackingNo *string          `json:"shipping_tracking_no,omitempty"`
 
 	// Status 订单状态。流转规则见后端 state machine。
 	Status OrderStatus `json:"status"`
@@ -786,6 +905,8 @@ type Order struct {
 
 // OrderItem defines model for OrderItem.
 type OrderItem struct {
+	// Id 订单明细 ID（评价时作为 order_item_id 提交）
+	Id            openapi_types.UUID `json:"id"`
 	Qty           int                `json:"qty"`
 	SkuId         openapi_types.UUID `json:"sku_id"`
 	TitleSnapshot string             `json:"title_snapshot"`
@@ -801,6 +922,47 @@ type OrderPage struct {
 	PageSize int     `json:"page_size"`
 	Total    int     `json:"total"`
 }
+
+// OrderRefund defines model for OrderRefund.
+type OrderRefund struct {
+	// AmountCents 金额，单位为「分」
+	AmountCents  Money              `json:"amount_cents"`
+	CompletedAt  *time.Time         `json:"completed_at,omitempty"`
+	CreatedAt    time.Time          `json:"created_at"`
+	Id           openapi_types.UUID `json:"id"`
+	MerchantId   openapi_types.UUID `json:"merchant_id"`
+	OrderId      openapi_types.UUID `json:"order_id"`
+	Reason       string             `json:"reason"`
+	RefundNo     string             `json:"refund_no"`
+	RejectReason *string            `json:"reject_reason,omitempty"`
+	ReviewedAt   *time.Time         `json:"reviewed_at,omitempty"`
+
+	// Status 退款单状态机：
+	//   REQUESTED ──商户/平台同意──> PROCESSING ──渠道退款成功──> SUCCEEDED
+	//      │                              └──渠道退款失败──> FAILED
+	//      └──驳回──> REJECTED
+	// REQUESTED / PROCESSING 期间订单处于 REFUNDING；SUCCEEDED 后订单 REFUNDED
+	// （同事务触发器撤销数字资源权益）；REJECTED / FAILED 后订单回到申请前的状态。
+	Status OrderRefundStatus `json:"status"`
+}
+
+// OrderRefundPage defines model for OrderRefundPage.
+type OrderRefundPage struct {
+	Items    []OrderRefund `json:"items"`
+	Page     int           `json:"page"`
+	PageSize int           `json:"page_size"`
+	Total    int           `json:"total"`
+}
+
+// OrderRefundStatus 退款单状态机：
+//
+//	REQUESTED ──商户/平台同意──> PROCESSING ──渠道退款成功──> SUCCEEDED
+//	   │                              └──渠道退款失败──> FAILED
+//	   └──驳回──> REJECTED
+//
+// REQUESTED / PROCESSING 期间订单处于 REFUNDING；SUCCEEDED 后订单 REFUNDED
+// （同事务触发器撤销数字资源权益）；REJECTED / FAILED 后订单回到申请前的状态。
+type OrderRefundStatus string
 
 // OrderStatus 订单状态。流转规则见后端 state machine。
 type OrderStatus string
@@ -842,11 +1004,20 @@ type ProductDetail struct {
 	Description string             `json:"description"`
 	Id          openapi_types.UUID `json:"id"`
 
+	// IsFavorited 当前登录用户是否已收藏；匿名请求恒为 false
+	IsFavorited bool `json:"is_favorited"`
+
 	// PriceCents 金额，单位为「分」
-	PriceCents Money               `json:"price_cents"`
-	Skus       []Sku               `json:"skus"`
-	Status     ProductDetailStatus `json:"status"`
-	Title      string              `json:"title"`
+	PriceCents Money `json:"price_cents"`
+
+	// RatingAvg 平均评分（0–5，无评价时为 0）
+	RatingAvg float64 `json:"rating_avg"`
+
+	// RatingCount 评价条数
+	RatingCount int                 `json:"rating_count"`
+	Skus        []Sku               `json:"skus"`
+	Status      ProductDetailStatus `json:"status"`
+	Title       string              `json:"title"`
 }
 
 // ProductDetailStatus defines model for ProductDetail.Status.
@@ -860,11 +1031,33 @@ type ProductPage struct {
 	Total    int              `json:"total"`
 }
 
+// ProductReview defines model for ProductReview.
+type ProductReview struct {
+	Content     string             `json:"content"`
+	CreatedAt   time.Time          `json:"created_at"`
+	Id          openapi_types.UUID `json:"id"`
+	OrderItemId openapi_types.UUID `json:"order_item_id"`
+	ProductId   openapi_types.UUID `json:"product_id"`
+	Rating      int                `json:"rating"`
+
+	// SkuName 购买时的规格名快照（订单视图里可能省略）
+	SkuName *string `json:"sku_name,omitempty"`
+}
+
 // ProductReviewDecision 商品审核结论：
 // - `ON_SALE` 通过（仅 `PENDING_REVIEW` 可裁决）
 // - `REJECTED` 驳回（仅 `PENDING_REVIEW` 可裁决，必须给理由）
 // - `OFF_SALE` 强制下架（在售与已下架都可，用于违规/投诉的事后处置）
 type ProductReviewDecision string
+
+// ProductReviewPage defines model for ProductReviewPage.
+type ProductReviewPage struct {
+	Items     []ProductReview `json:"items"`
+	Page      int             `json:"page"`
+	PageSize  int             `json:"page_size"`
+	RatingAvg float64         `json:"rating_avg"`
+	Total     int             `json:"total"`
+}
 
 // ProductReviewRequest defines model for ProductReviewRequest.
 type ProductReviewRequest struct {
@@ -896,10 +1089,19 @@ type ProductSummary struct {
 	CoverUrl *string            `json:"cover_url,omitempty"`
 	Id       openapi_types.UUID `json:"id"`
 
+	// IsFavorited 当前登录用户是否已收藏；匿名请求恒为 false
+	IsFavorited bool `json:"is_favorited"`
+
 	// PriceCents 金额，单位为「分」
-	PriceCents Money                `json:"price_cents"`
-	Status     ProductSummaryStatus `json:"status"`
-	Title      string               `json:"title"`
+	PriceCents Money `json:"price_cents"`
+
+	// RatingAvg 平均评分（0–5，无评价时为 0）
+	RatingAvg float64 `json:"rating_avg"`
+
+	// RatingCount 评价条数
+	RatingCount int                  `json:"rating_count"`
+	Status      ProductSummaryStatus `json:"status"`
+	Title       string               `json:"title"`
 }
 
 // ProductSummaryStatus defines model for ProductSummary.Status.
@@ -916,10 +1118,19 @@ type RefreshRequest struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+// RefundDecision 退款裁决：`APPROVE` 同意并调用渠道退款；`REJECT` 驳回（必须给理由）。
+type RefundDecision string
+
 // ReplaceModuleRulesRequest defines model for ReplaceModuleRulesRequest.
 type ReplaceModuleRulesRequest struct {
 	// Rules 整体替换后的完整规则集。空数组表示清空。
 	Rules []ModuleRuleInput `json:"rules"`
+}
+
+// RequestRefundRequest defines model for RequestRefundRequest.
+type RequestRefundRequest struct {
+	// Reason 申请退款的原因，必填
+	Reason string `json:"reason"`
 }
 
 // ResourceDetail defines model for ResourceDetail.
@@ -1024,6 +1235,15 @@ type ReviewProductPage struct {
 	Total    int             `json:"total"`
 }
 
+// ReviewRefundRequest defines model for ReviewRefundRequest.
+type ReviewRefundRequest struct {
+	// Decision 退款裁决：`APPROVE` 同意并调用渠道退款；`REJECT` 驳回（必须给理由）。
+	Decision RefundDecision `json:"decision"`
+
+	// RejectReason decision=REJECT 时必填
+	RejectReason *string `json:"reject_reason,omitempty"`
+}
+
 // ReviewResourceRequest defines model for ReviewResourceRequest.
 type ReviewResourceRequest struct {
 	Decision     ReviewResourceRequestDecision `json:"decision"`
@@ -1034,6 +1254,15 @@ type ReviewResourceRequest struct {
 // ReviewResourceRequestDecision defines model for ReviewResourceRequest.Decision.
 type ReviewResourceRequestDecision string
 
+// ShipOrderRequest defines model for ShipOrderRequest.
+type ShipOrderRequest struct {
+	// Carrier 承运商名称（如 顺丰、中通）
+	Carrier string `json:"carrier"`
+
+	// TrackingNo 物流单号
+	TrackingNo string `json:"tracking_no"`
+}
+
 // Sku defines model for Sku.
 type Sku struct {
 	Id   openapi_types.UUID `json:"id"`
@@ -1043,6 +1272,14 @@ type Sku struct {
 	PriceCents Money              `json:"price_cents"`
 	ProductId  openapi_types.UUID `json:"product_id"`
 	Stock      int                `json:"stock"`
+}
+
+// UpdateAddressRequest defines model for UpdateAddressRequest.
+type UpdateAddressRequest struct {
+	Detail        string  `json:"detail"`
+	Phone         string  `json:"phone"`
+	RecipientName string  `json:"recipient_name"`
+	Region        *string `json:"region,omitempty"`
 }
 
 // UpdateModuleRequest 全部字段可选，只传要改的项。
@@ -1095,6 +1332,9 @@ type WechatLoginRequest struct {
 	Nickname *string `json:"nickname,omitempty"`
 }
 
+// AddressId defines model for AddressId.
+type AddressId = openapi_types.UUID
+
 // MerchantId defines model for MerchantId.
 type MerchantId = openapi_types.UUID
 
@@ -1106,6 +1346,9 @@ type OrderId = openapi_types.UUID
 
 // ProductId defines model for ProductId.
 type ProductId = openapi_types.UUID
+
+// RefundId defines model for RefundId.
+type RefundId = openapi_types.UUID
 
 // SkuId defines model for SkuId.
 type SkuId = openapi_types.UUID
@@ -1126,12 +1369,39 @@ type ListProductsForReviewParams struct {
 	PageSize *int           `form:"page_size,omitempty" json:"page_size,omitempty"`
 }
 
+// ListAdminRefundsParams defines parameters for ListAdminRefunds.
+type ListAdminRefundsParams struct {
+	Status   *OrderRefundStatus `form:"status,omitempty" json:"status,omitempty"`
+	Page     *int               `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int               `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
+// ListFavoritesParams defines parameters for ListFavorites.
+type ListFavoritesParams struct {
+	Page     *int `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
+// ListMerchantOrdersParams defines parameters for ListMerchantOrders.
+type ListMerchantOrdersParams struct {
+	Status   *OrderStatus `form:"status,omitempty" json:"status,omitempty"`
+	Page     *int         `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int         `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
 // ListMerchantProductsParams defines parameters for ListMerchantProducts.
 type ListMerchantProductsParams struct {
 	// Status 不传返回全部
 	Status   *ProductStatus `form:"status,omitempty" json:"status,omitempty"`
 	Page     *int           `form:"page,omitempty" json:"page,omitempty"`
 	PageSize *int           `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
+// ListMerchantRefundsParams defines parameters for ListMerchantRefunds.
+type ListMerchantRefundsParams struct {
+	Status   *OrderRefundStatus `form:"status,omitempty" json:"status,omitempty"`
+	Page     *int               `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int               `form:"page_size,omitempty" json:"page_size,omitempty"`
 }
 
 // ListOrdersParams defines parameters for ListOrders.
@@ -1153,6 +1423,12 @@ type ListProductsParams struct {
 	Category *string `form:"category,omitempty" json:"category,omitempty"`
 	Page     *int    `form:"page,omitempty" json:"page,omitempty"`
 	PageSize *int    `form:"page_size,omitempty" json:"page_size,omitempty"`
+}
+
+// ListProductReviewsParams defines parameters for ListProductReviews.
+type ListProductReviewsParams struct {
+	Page     *int `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int `form:"page_size,omitempty" json:"page_size,omitempty"`
 }
 
 // ListResourcesParams defines parameters for ListResources.
@@ -1198,6 +1474,12 @@ type UploadResourceFileMultipartBody struct {
 	File openapi_types.File `json:"file"`
 }
 
+// CreateAddressJSONRequestBody defines body for CreateAddress for application/json ContentType.
+type CreateAddressJSONRequestBody = CreateAddressRequest
+
+// UpdateAddressJSONRequestBody defines body for UpdateAddress for application/json ContentType.
+type UpdateAddressJSONRequestBody = UpdateAddressRequest
+
 // ReviewMerchantJSONRequestBody defines body for ReviewMerchant for application/json ContentType.
 type ReviewMerchantJSONRequestBody = MerchantReviewRequest
 
@@ -1209,6 +1491,9 @@ type ReplaceModuleRulesJSONRequestBody = ReplaceModuleRulesRequest
 
 // ReviewProductJSONRequestBody defines body for ReviewProduct for application/json ContentType.
 type ReviewProductJSONRequestBody = ProductReviewRequest
+
+// ReviewAdminRefundJSONRequestBody defines body for ReviewAdminRefund for application/json ContentType.
+type ReviewAdminRefundJSONRequestBody = ReviewRefundRequest
 
 // LoginAdminJSONRequestBody defines body for LoginAdmin for application/json ContentType.
 type LoginAdminJSONRequestBody = PasswordLoginRequest
@@ -1231,6 +1516,9 @@ type LoginWechatJSONRequestBody = WechatLoginRequest
 // PutCartItemJSONRequestBody defines body for PutCartItem for application/json ContentType.
 type PutCartItemJSONRequestBody = PutCartItemRequest
 
+// ShipMerchantOrderJSONRequestBody defines body for ShipMerchantOrder for application/json ContentType.
+type ShipMerchantOrderJSONRequestBody = ShipOrderRequest
+
 // CreateMerchantProductJSONRequestBody defines body for CreateMerchantProduct for application/json ContentType.
 type CreateMerchantProductJSONRequestBody = MerchantProductRequest
 
@@ -1240,8 +1528,17 @@ type UpdateMerchantProductJSONRequestBody = MerchantProductRequest
 // UpdateMerchantProfileJSONRequestBody defines body for UpdateMerchantProfile for application/json ContentType.
 type UpdateMerchantProfileJSONRequestBody = MerchantProfileUpdateRequest
 
+// ReviewMerchantRefundJSONRequestBody defines body for ReviewMerchantRefund for application/json ContentType.
+type ReviewMerchantRefundJSONRequestBody = ReviewRefundRequest
+
 // CreateOrderJSONRequestBody defines body for CreateOrder for application/json ContentType.
 type CreateOrderJSONRequestBody = CreateOrderRequest
+
+// RequestOrderRefundJSONRequestBody defines body for RequestOrderRefund for application/json ContentType.
+type RequestOrderRefundJSONRequestBody = RequestRefundRequest
+
+// CreateOrderReviewJSONRequestBody defines body for CreateOrderReview for application/json ContentType.
+type CreateOrderReviewJSONRequestBody = CreateReviewRequest
 
 // MockPayNotifyJSONRequestBody defines body for MockPayNotify for application/json ContentType.
 type MockPayNotifyJSONRequestBody = MockNotifyRequest
@@ -1260,6 +1557,21 @@ type UploadResourceFileMultipartRequestBody UploadResourceFileMultipartBody
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
+	// ListAddresses 收货地址列表（默认地址在前）
+	// (GET /api/v1/addresses)
+	ListAddresses(w http.ResponseWriter, r *http.Request)
+	// CreateAddress 新增收货地址
+	// (POST /api/v1/addresses)
+	CreateAddress(w http.ResponseWriter, r *http.Request)
+	// DeleteAddress 删除收货地址
+	// (DELETE /api/v1/addresses/{addressId})
+	DeleteAddress(w http.ResponseWriter, r *http.Request, addressId AddressId)
+	// UpdateAddress 修改收货地址（不改变默认标记）
+	// (PUT /api/v1/addresses/{addressId})
+	UpdateAddress(w http.ResponseWriter, r *http.Request, addressId AddressId)
+	// SetDefaultAddress 设为默认收货地址
+	// (POST /api/v1/addresses/{addressId}/default)
+	SetDefaultAddress(w http.ResponseWriter, r *http.Request, addressId AddressId)
 	// ListMerchants 商户入驻审核队列
 	// (GET /api/v1/admin/merchants)
 	ListMerchants(w http.ResponseWriter, r *http.Request, params ListMerchantsParams)
@@ -1287,6 +1599,12 @@ type ServerInterface interface {
 	// ReviewProduct 审核商品
 	// (POST /api/v1/admin/products/{productId}/review)
 	ReviewProduct(w http.ResponseWriter, r *http.Request, productId ProductId)
+	// ListAdminRefunds 平台退款申请列表
+	// (GET /api/v1/admin/refunds)
+	ListAdminRefunds(w http.ResponseWriter, r *http.Request, params ListAdminRefundsParams)
+	// ReviewAdminRefund 平台裁决退款申请
+	// (POST /api/v1/admin/refunds/{refundId}/review)
+	ReviewAdminRefund(w http.ResponseWriter, r *http.Request, refundId RefundId)
 	// LoginAdmin 管理员端登录（手机号 + 密码）
 	// (POST /api/v1/auth/admin/login)
 	LoginAdmin(w http.ResponseWriter, r *http.Request)
@@ -1314,9 +1632,27 @@ type ServerInterface interface {
 	// PutCartItem 加购 / 改数量（upsert）
 	// (PUT /api/v1/cart/items/{skuId})
 	PutCartItem(w http.ResponseWriter, r *http.Request, skuId SkuId)
+	// ListFavorites 我的收藏列表
+	// (GET /api/v1/favorites)
+	ListFavorites(w http.ResponseWriter, r *http.Request, params ListFavoritesParams)
+	// RemoveFavorite 取消收藏（幂等）
+	// (DELETE /api/v1/favorites/{productId})
+	RemoveFavorite(w http.ResponseWriter, r *http.Request, productId ProductId)
+	// AddFavorite 收藏商品（幂等）
+	// (PUT /api/v1/favorites/{productId})
+	AddFavorite(w http.ResponseWriter, r *http.Request, productId ProductId)
 	// GetMe 当前登录用户
 	// (GET /api/v1/me)
 	GetMe(w http.ResponseWriter, r *http.Request)
+	// ListMerchantOrders 商户订单列表
+	// (GET /api/v1/merchant/orders)
+	ListMerchantOrders(w http.ResponseWriter, r *http.Request, params ListMerchantOrdersParams)
+	// GetMerchantOrder 商户订单详情（仅本商户订单）
+	// (GET /api/v1/merchant/orders/{orderId})
+	GetMerchantOrder(w http.ResponseWriter, r *http.Request, orderId OrderId)
+	// ShipMerchantOrder 商户发货
+	// (POST /api/v1/merchant/orders/{orderId}/ship)
+	ShipMerchantOrder(w http.ResponseWriter, r *http.Request, orderId OrderId)
 	// ListMerchantProducts 我的商品列表（含全部状态）
 	// (GET /api/v1/merchant/products)
 	ListMerchantProducts(w http.ResponseWriter, r *http.Request, params ListMerchantProductsParams)
@@ -1350,6 +1686,12 @@ type ServerInterface interface {
 	// UpdateMerchantProfile 更新入驻资料 / 被驳回后重新提交
 	// (PUT /api/v1/merchant/profile)
 	UpdateMerchantProfile(w http.ResponseWriter, r *http.Request)
+	// ListMerchantRefunds 商户退款申请列表
+	// (GET /api/v1/merchant/refunds)
+	ListMerchantRefunds(w http.ResponseWriter, r *http.Request, params ListMerchantRefundsParams)
+	// ReviewMerchantRefund 商户裁决退款申请
+	// (POST /api/v1/merchant/refunds/{refundId}/review)
+	ReviewMerchantRefund(w http.ResponseWriter, r *http.Request, refundId RefundId)
 	// ListVisibleModules 当前调用方可见的模块
 	// (GET /api/v1/modules)
 	ListVisibleModules(w http.ResponseWriter, r *http.Request)
@@ -1362,9 +1704,24 @@ type ServerInterface interface {
 	// GetOrder 订单详情
 	// (GET /api/v1/orders/{orderId})
 	GetOrder(w http.ResponseWriter, r *http.Request, orderId OrderId)
+	// CancelOrder 取消待支付订单
+	// (POST /api/v1/orders/{orderId}/cancel)
+	CancelOrder(w http.ResponseWriter, r *http.Request, orderId OrderId)
+	// ConfirmOrder 确认收货
+	// (POST /api/v1/orders/{orderId}/confirm)
+	ConfirmOrder(w http.ResponseWriter, r *http.Request, orderId OrderId)
 	// PrepayOrder 发起支付（预下单）
 	// (POST /api/v1/orders/{orderId}/pay)
 	PrepayOrder(w http.ResponseWriter, r *http.Request, orderId OrderId)
+	// GetOrderRefund 订单最近一次退款申请
+	// (GET /api/v1/orders/{orderId}/refund)
+	GetOrderRefund(w http.ResponseWriter, r *http.Request, orderId OrderId)
+	// RequestOrderRefund 申请整单退款
+	// (POST /api/v1/orders/{orderId}/refund)
+	RequestOrderRefund(w http.ResponseWriter, r *http.Request, orderId OrderId)
+	// CreateOrderReview 评价已完成订单中的一条商品明细
+	// (POST /api/v1/orders/{orderId}/reviews)
+	CreateOrderReview(w http.ResponseWriter, r *http.Request, orderId OrderId)
 	// MockPayNotify 手动触发一笔 mock 支付成功回调
 	// (POST /api/v1/pay/mock/notify)
 	MockPayNotify(w http.ResponseWriter, r *http.Request)
@@ -1374,6 +1731,9 @@ type ServerInterface interface {
 	// GetProduct 商品详情（含 SKU）
 	// (GET /api/v1/products/{productId})
 	GetProduct(w http.ResponseWriter, r *http.Request, productId ProductId)
+	// ListProductReviews 商品评价列表（公开）
+	// (GET /api/v1/products/{productId}/reviews)
+	ListProductReviews(w http.ResponseWriter, r *http.Request, productId ProductId, params ListProductReviewsParams)
 	// ListResources 浏览已发布资源
 	// (GET /api/v1/resources)
 	ListResources(w http.ResponseWriter, r *http.Request, params ListResourcesParams)
@@ -1434,6 +1794,36 @@ type ServerInterface interface {
 
 type Unimplemented struct{}
 
+// ListAddresses 收货地址列表（默认地址在前）
+// (GET /api/v1/addresses)
+func (_ Unimplemented) ListAddresses(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateAddress 新增收货地址
+// (POST /api/v1/addresses)
+func (_ Unimplemented) CreateAddress(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// DeleteAddress 删除收货地址
+// (DELETE /api/v1/addresses/{addressId})
+func (_ Unimplemented) DeleteAddress(w http.ResponseWriter, r *http.Request, addressId AddressId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// UpdateAddress 修改收货地址（不改变默认标记）
+// (PUT /api/v1/addresses/{addressId})
+func (_ Unimplemented) UpdateAddress(w http.ResponseWriter, r *http.Request, addressId AddressId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// SetDefaultAddress 设为默认收货地址
+// (POST /api/v1/addresses/{addressId}/default)
+func (_ Unimplemented) SetDefaultAddress(w http.ResponseWriter, r *http.Request, addressId AddressId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListMerchants 商户入驻审核队列
 // (GET /api/v1/admin/merchants)
 func (_ Unimplemented) ListMerchants(w http.ResponseWriter, r *http.Request, params ListMerchantsParams) {
@@ -1485,6 +1875,18 @@ func (_ Unimplemented) GetProductForReview(w http.ResponseWriter, r *http.Reques
 // ReviewProduct 审核商品
 // (POST /api/v1/admin/products/{productId}/review)
 func (_ Unimplemented) ReviewProduct(w http.ResponseWriter, r *http.Request, productId ProductId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListAdminRefunds 平台退款申请列表
+// (GET /api/v1/admin/refunds)
+func (_ Unimplemented) ListAdminRefunds(w http.ResponseWriter, r *http.Request, params ListAdminRefundsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReviewAdminRefund 平台裁决退款申请
+// (POST /api/v1/admin/refunds/{refundId}/review)
+func (_ Unimplemented) ReviewAdminRefund(w http.ResponseWriter, r *http.Request, refundId RefundId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1542,9 +1944,45 @@ func (_ Unimplemented) PutCartItem(w http.ResponseWriter, r *http.Request, skuId
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListFavorites 我的收藏列表
+// (GET /api/v1/favorites)
+func (_ Unimplemented) ListFavorites(w http.ResponseWriter, r *http.Request, params ListFavoritesParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RemoveFavorite 取消收藏（幂等）
+// (DELETE /api/v1/favorites/{productId})
+func (_ Unimplemented) RemoveFavorite(w http.ResponseWriter, r *http.Request, productId ProductId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// AddFavorite 收藏商品（幂等）
+// (PUT /api/v1/favorites/{productId})
+func (_ Unimplemented) AddFavorite(w http.ResponseWriter, r *http.Request, productId ProductId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // GetMe 当前登录用户
 // (GET /api/v1/me)
 func (_ Unimplemented) GetMe(w http.ResponseWriter, r *http.Request) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListMerchantOrders 商户订单列表
+// (GET /api/v1/merchant/orders)
+func (_ Unimplemented) ListMerchantOrders(w http.ResponseWriter, r *http.Request, params ListMerchantOrdersParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetMerchantOrder 商户订单详情（仅本商户订单）
+// (GET /api/v1/merchant/orders/{orderId})
+func (_ Unimplemented) GetMerchantOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ShipMerchantOrder 商户发货
+// (POST /api/v1/merchant/orders/{orderId}/ship)
+func (_ Unimplemented) ShipMerchantOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1614,6 +2052,18 @@ func (_ Unimplemented) UpdateMerchantProfile(w http.ResponseWriter, r *http.Requ
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// ListMerchantRefunds 商户退款申请列表
+// (GET /api/v1/merchant/refunds)
+func (_ Unimplemented) ListMerchantRefunds(w http.ResponseWriter, r *http.Request, params ListMerchantRefundsParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ReviewMerchantRefund 商户裁决退款申请
+// (POST /api/v1/merchant/refunds/{refundId}/review)
+func (_ Unimplemented) ReviewMerchantRefund(w http.ResponseWriter, r *http.Request, refundId RefundId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // ListVisibleModules 当前调用方可见的模块
 // (GET /api/v1/modules)
 func (_ Unimplemented) ListVisibleModules(w http.ResponseWriter, r *http.Request) {
@@ -1638,9 +2088,39 @@ func (_ Unimplemented) GetOrder(w http.ResponseWriter, r *http.Request, orderId 
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// CancelOrder 取消待支付订单
+// (POST /api/v1/orders/{orderId}/cancel)
+func (_ Unimplemented) CancelOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ConfirmOrder 确认收货
+// (POST /api/v1/orders/{orderId}/confirm)
+func (_ Unimplemented) ConfirmOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // PrepayOrder 发起支付（预下单）
 // (POST /api/v1/orders/{orderId}/pay)
 func (_ Unimplemented) PrepayOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// GetOrderRefund 订单最近一次退款申请
+// (GET /api/v1/orders/{orderId}/refund)
+func (_ Unimplemented) GetOrderRefund(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RequestOrderRefund 申请整单退款
+// (POST /api/v1/orders/{orderId}/refund)
+func (_ Unimplemented) RequestOrderRefund(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CreateOrderReview 评价已完成订单中的一条商品明细
+// (POST /api/v1/orders/{orderId}/reviews)
+func (_ Unimplemented) CreateOrderReview(w http.ResponseWriter, r *http.Request, orderId OrderId) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1659,6 +2139,12 @@ func (_ Unimplemented) ListProducts(w http.ResponseWriter, r *http.Request, para
 // GetProduct 商品详情（含 SKU）
 // (GET /api/v1/products/{productId})
 func (_ Unimplemented) GetProduct(w http.ResponseWriter, r *http.Request, productId ProductId) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ListProductReviews 商品评价列表（公开）
+// (GET /api/v1/products/{productId}/reviews)
+func (_ Unimplemented) ListProductReviews(w http.ResponseWriter, r *http.Request, productId ProductId, params ListProductReviewsParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -1778,6 +2264,112 @@ type ServerInterfaceWrapper struct {
 }
 
 type MiddlewareFunc func(http.Handler) http.Handler
+
+// ListAddresses operation middleware
+func (siw *ServerInterfaceWrapper) ListAddresses(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAddresses(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateAddress operation middleware
+func (siw *ServerInterfaceWrapper) CreateAddress(w http.ResponseWriter, r *http.Request) {
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateAddress(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// DeleteAddress operation middleware
+func (siw *ServerInterfaceWrapper) DeleteAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "addressId" -------------
+	var addressId AddressId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "addressId", chi.URLParam(r, "addressId"), &addressId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addressId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.DeleteAddress(w, r, addressId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// UpdateAddress operation middleware
+func (siw *ServerInterfaceWrapper) UpdateAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "addressId" -------------
+	var addressId AddressId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "addressId", chi.URLParam(r, "addressId"), &addressId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addressId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.UpdateAddress(w, r, addressId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// SetDefaultAddress operation middleware
+func (siw *ServerInterfaceWrapper) SetDefaultAddress(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "addressId" -------------
+	var addressId AddressId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "addressId", chi.URLParam(r, "addressId"), &addressId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "addressId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.SetDefaultAddress(w, r, addressId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
 
 // ListMerchants operation middleware
 func (siw *ServerInterfaceWrapper) ListMerchants(w http.ResponseWriter, r *http.Request) {
@@ -2067,6 +2659,91 @@ func (siw *ServerInterfaceWrapper) ReviewProduct(w http.ResponseWriter, r *http.
 	handler.ServeHTTP(w, r)
 }
 
+// ListAdminRefunds operation middleware
+func (siw *ServerInterfaceWrapper) ListAdminRefunds(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListAdminRefundsParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page_size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page_size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListAdminRefunds(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReviewAdminRefund operation middleware
+func (siw *ServerInterfaceWrapper) ReviewAdminRefund(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "refundId" -------------
+	var refundId RefundId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "refundId", chi.URLParam(r, "refundId"), &refundId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "refundId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReviewAdminRefund(w, r, refundId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // LoginAdmin operation middleware
 func (siw *ServerInterfaceWrapper) LoginAdmin(w http.ResponseWriter, r *http.Request) {
 
@@ -2217,11 +2894,220 @@ func (siw *ServerInterfaceWrapper) PutCartItem(w http.ResponseWriter, r *http.Re
 	handler.ServeHTTP(w, r)
 }
 
+// ListFavorites operation middleware
+func (siw *ServerInterfaceWrapper) ListFavorites(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListFavoritesParams
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page_size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page_size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListFavorites(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RemoveFavorite operation middleware
+func (siw *ServerInterfaceWrapper) RemoveFavorite(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "productId" -------------
+	var productId ProductId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "productId", chi.URLParam(r, "productId"), &productId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "productId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RemoveFavorite(w, r, productId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// AddFavorite operation middleware
+func (siw *ServerInterfaceWrapper) AddFavorite(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "productId" -------------
+	var productId ProductId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "productId", chi.URLParam(r, "productId"), &productId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "productId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.AddFavorite(w, r, productId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // GetMe operation middleware
 func (siw *ServerInterfaceWrapper) GetMe(w http.ResponseWriter, r *http.Request) {
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetMe(w, r)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListMerchantOrders operation middleware
+func (siw *ServerInterfaceWrapper) ListMerchantOrders(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMerchantOrdersParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page_size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page_size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMerchantOrders(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetMerchantOrder operation middleware
+func (siw *ServerInterfaceWrapper) GetMerchantOrder(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orderId" -------------
+	var orderId OrderId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orderId", chi.URLParam(r, "orderId"), &orderId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orderId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetMerchantOrder(w, r, orderId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ShipMerchantOrder operation middleware
+func (siw *ServerInterfaceWrapper) ShipMerchantOrder(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orderId" -------------
+	var orderId OrderId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orderId", chi.URLParam(r, "orderId"), &orderId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orderId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ShipMerchantOrder(w, r, orderId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2514,6 +3400,91 @@ func (siw *ServerInterfaceWrapper) UpdateMerchantProfile(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// ListMerchantRefunds operation middleware
+func (siw *ServerInterfaceWrapper) ListMerchantRefunds(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListMerchantRefundsParams
+
+	// ------------- Optional query parameter "status" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "status"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "status", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page_size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page_size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListMerchantRefunds(w, r, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ReviewMerchantRefund operation middleware
+func (siw *ServerInterfaceWrapper) ReviewMerchantRefund(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "refundId" -------------
+	var refundId RefundId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "refundId", chi.URLParam(r, "refundId"), &refundId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "refundId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ReviewMerchantRefund(w, r, refundId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // ListVisibleModules operation middleware
 func (siw *ServerInterfaceWrapper) ListVisibleModules(w http.ResponseWriter, r *http.Request) {
 
@@ -2654,6 +3625,58 @@ func (siw *ServerInterfaceWrapper) GetOrder(w http.ResponseWriter, r *http.Reque
 	handler.ServeHTTP(w, r)
 }
 
+// CancelOrder operation middleware
+func (siw *ServerInterfaceWrapper) CancelOrder(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orderId" -------------
+	var orderId OrderId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orderId", chi.URLParam(r, "orderId"), &orderId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orderId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CancelOrder(w, r, orderId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ConfirmOrder operation middleware
+func (siw *ServerInterfaceWrapper) ConfirmOrder(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orderId" -------------
+	var orderId OrderId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orderId", chi.URLParam(r, "orderId"), &orderId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orderId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ConfirmOrder(w, r, orderId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // PrepayOrder operation middleware
 func (siw *ServerInterfaceWrapper) PrepayOrder(w http.ResponseWriter, r *http.Request) {
 
@@ -2671,6 +3694,84 @@ func (siw *ServerInterfaceWrapper) PrepayOrder(w http.ResponseWriter, r *http.Re
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.PrepayOrder(w, r, orderId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// GetOrderRefund operation middleware
+func (siw *ServerInterfaceWrapper) GetOrderRefund(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orderId" -------------
+	var orderId OrderId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orderId", chi.URLParam(r, "orderId"), &orderId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orderId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.GetOrderRefund(w, r, orderId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// RequestOrderRefund operation middleware
+func (siw *ServerInterfaceWrapper) RequestOrderRefund(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orderId" -------------
+	var orderId OrderId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orderId", chi.URLParam(r, "orderId"), &orderId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orderId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RequestOrderRefund(w, r, orderId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// CreateOrderReview operation middleware
+func (siw *ServerInterfaceWrapper) CreateOrderReview(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "orderId" -------------
+	var orderId OrderId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "orderId", chi.URLParam(r, "orderId"), &orderId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "orderId", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CreateOrderReview(w, r, orderId)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -2783,6 +3884,61 @@ func (siw *ServerInterfaceWrapper) GetProduct(w http.ResponseWriter, r *http.Req
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.GetProduct(w, r, productId)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ListProductReviews operation middleware
+func (siw *ServerInterfaceWrapper) ListProductReviews(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "productId" -------------
+	var productId ProductId
+
+	err = runtime.BindStyledParameterWithOptions("simple", "productId", chi.URLParam(r, "productId"), &productId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "uuid", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "productId", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ListProductReviewsParams
+
+	// ------------- Optional query parameter "page" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page", r.URL.Query(), &params.Page, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page", Err: err})
+		}
+		return
+	}
+
+	// ------------- Optional query parameter "page_size" -------------
+
+	err = runtime.BindQueryParameterWithOptions("form", true, false, "page_size", r.URL.Query(), &params.PageSize, runtime.BindQueryParameterOptions{Type: "integer", Format: ""})
+	if err != nil {
+		var requiredError *runtime.RequiredParameterError
+		if errors.As(err, &requiredError) {
+			siw.ErrorHandlerFunc(w, r, &RequiredParamError{ParamName: "page_size"})
+		} else {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "page_size", Err: err})
+		}
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ListProductReviews(w, r, productId, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -3556,6 +4712,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/api/v1/products/{productId}", wrapper.GetProduct)
 	})
 	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/products/{productId}/reviews", wrapper.ListProductReviews)
+	})
+	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/cart", wrapper.GetCart)
 	})
 	r.Group(func(r chi.Router) {
@@ -3563,6 +4722,21 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Put(options.BaseURL+"/api/v1/cart/items/{skuId}", wrapper.PutCartItem)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/addresses", wrapper.ListAddresses)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/addresses", wrapper.CreateAddress)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/addresses/{addressId}", wrapper.DeleteAddress)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/addresses/{addressId}", wrapper.UpdateAddress)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/addresses/{addressId}/default", wrapper.SetDefaultAddress)
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/orders", wrapper.ListOrders)
@@ -3696,11 +4870,245 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/api/v1/resources/download", wrapper.DownloadResourceWithTicket)
 	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orders/{orderId}/cancel", wrapper.CancelOrder)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orders/{orderId}/confirm", wrapper.ConfirmOrder)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/orders/{orderId}/refund", wrapper.GetOrderRefund)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orders/{orderId}/refund", wrapper.RequestOrderRefund)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/orders/{orderId}/reviews", wrapper.CreateOrderReview)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/favorites", wrapper.ListFavorites)
+	})
+	r.Group(func(r chi.Router) {
+		r.Delete(options.BaseURL+"/api/v1/favorites/{productId}", wrapper.RemoveFavorite)
+	})
+	r.Group(func(r chi.Router) {
+		r.Put(options.BaseURL+"/api/v1/favorites/{productId}", wrapper.AddFavorite)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/merchant/orders", wrapper.ListMerchantOrders)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/merchant/orders/{orderId}", wrapper.GetMerchantOrder)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/merchant/orders/{orderId}/ship", wrapper.ShipMerchantOrder)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/merchant/refunds", wrapper.ListMerchantRefunds)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/merchant/refunds/{refundId}/review", wrapper.ReviewMerchantRefund)
+	})
+	r.Group(func(r chi.Router) {
+		r.Get(options.BaseURL+"/api/v1/admin/refunds", wrapper.ListAdminRefunds)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/api/v1/admin/refunds/{refundId}/review", wrapper.ReviewAdminRefund)
+	})
 
 	return r
 }
 
 type ProblemJSONResponse Problem
+
+type ListAddressesRequestObject struct {
+}
+
+type ListAddressesResponseObject interface {
+	VisitListAddressesResponse(w http.ResponseWriter) error
+}
+
+type ListAddresses200JSONResponse AddressList
+
+func (response ListAddresses200JSONResponse) VisitListAddressesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAddressesdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListAddressesdefaultJSONResponse) VisitListAddressesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAddressRequestObject struct {
+	Body *CreateAddressJSONRequestBody
+}
+
+type CreateAddressResponseObject interface {
+	VisitCreateAddressResponse(w http.ResponseWriter) error
+}
+
+type CreateAddress201JSONResponse Address
+
+func (response CreateAddress201JSONResponse) VisitCreateAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateAddressdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateAddressdefaultJSONResponse) VisitCreateAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type DeleteAddressRequestObject struct {
+	AddressId AddressId `json:"addressId"`
+}
+
+type DeleteAddressResponseObject interface {
+	VisitDeleteAddressResponse(w http.ResponseWriter) error
+}
+
+type DeleteAddress204Response struct {
+}
+
+func (response DeleteAddress204Response) VisitDeleteAddressResponse(w http.ResponseWriter) error {
+	w.WriteHeader(204)
+	return nil
+}
+
+type DeleteAddressdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response DeleteAddressdefaultJSONResponse) VisitDeleteAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAddressRequestObject struct {
+	AddressId AddressId `json:"addressId"`
+	Body      *UpdateAddressJSONRequestBody
+}
+
+type UpdateAddressResponseObject interface {
+	VisitUpdateAddressResponse(w http.ResponseWriter) error
+}
+
+type UpdateAddress200JSONResponse Address
+
+func (response UpdateAddress200JSONResponse) VisitUpdateAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type UpdateAddressdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response UpdateAddressdefaultJSONResponse) VisitUpdateAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultAddressRequestObject struct {
+	AddressId AddressId `json:"addressId"`
+}
+
+type SetDefaultAddressResponseObject interface {
+	VisitSetDefaultAddressResponse(w http.ResponseWriter) error
+}
+
+type SetDefaultAddress200JSONResponse Address
+
+func (response SetDefaultAddress200JSONResponse) VisitSetDefaultAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type SetDefaultAddressdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response SetDefaultAddressdefaultJSONResponse) VisitSetDefaultAddressResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
 
 type ListMerchantsRequestObject struct {
 	Params ListMerchantsParams
@@ -4045,6 +5453,85 @@ type ReviewProductdefaultJSONResponse struct {
 }
 
 func (response ReviewProductdefaultJSONResponse) VisitReviewProductResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAdminRefundsRequestObject struct {
+	Params ListAdminRefundsParams
+}
+
+type ListAdminRefundsResponseObject interface {
+	VisitListAdminRefundsResponse(w http.ResponseWriter) error
+}
+
+type ListAdminRefunds200JSONResponse OrderRefundPage
+
+func (response ListAdminRefunds200JSONResponse) VisitListAdminRefundsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListAdminRefundsdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListAdminRefundsdefaultJSONResponse) VisitListAdminRefundsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReviewAdminRefundRequestObject struct {
+	RefundId RefundId `json:"refundId"`
+	Body     *ReviewAdminRefundJSONRequestBody
+}
+
+type ReviewAdminRefundResponseObject interface {
+	VisitReviewAdminRefundResponse(w http.ResponseWriter) error
+}
+
+type ReviewAdminRefund200JSONResponse OrderRefund
+
+func (response ReviewAdminRefund200JSONResponse) VisitReviewAdminRefundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReviewAdminRefunddefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ReviewAdminRefunddefaultJSONResponse) VisitReviewAdminRefundResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -4401,6 +5888,123 @@ func (response PutCartItemdefaultJSONResponse) VisitPutCartItemResponse(w http.R
 	return err
 }
 
+type ListFavoritesRequestObject struct {
+	Params ListFavoritesParams
+}
+
+type ListFavoritesResponseObject interface {
+	VisitListFavoritesResponse(w http.ResponseWriter) error
+}
+
+type ListFavorites200JSONResponse FavoritePage
+
+func (response ListFavorites200JSONResponse) VisitListFavoritesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListFavoritesdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListFavoritesdefaultJSONResponse) VisitListFavoritesResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveFavoriteRequestObject struct {
+	ProductId ProductId `json:"productId"`
+}
+
+type RemoveFavoriteResponseObject interface {
+	VisitRemoveFavoriteResponse(w http.ResponseWriter) error
+}
+
+type RemoveFavorite200JSONResponse FavoriteState
+
+func (response RemoveFavorite200JSONResponse) VisitRemoveFavoriteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RemoveFavoritedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RemoveFavoritedefaultJSONResponse) VisitRemoveFavoriteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddFavoriteRequestObject struct {
+	ProductId ProductId `json:"productId"`
+}
+
+type AddFavoriteResponseObject interface {
+	VisitAddFavoriteResponse(w http.ResponseWriter) error
+}
+
+type AddFavorite200JSONResponse FavoriteState
+
+func (response AddFavorite200JSONResponse) VisitAddFavoriteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type AddFavoritedefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response AddFavoritedefaultJSONResponse) VisitAddFavoriteResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type GetMeRequestObject struct {
 }
 
@@ -4428,6 +6032,124 @@ type GetMedefaultJSONResponse struct {
 }
 
 func (response GetMedefaultJSONResponse) VisitGetMeResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMerchantOrdersRequestObject struct {
+	Params ListMerchantOrdersParams
+}
+
+type ListMerchantOrdersResponseObject interface {
+	VisitListMerchantOrdersResponse(w http.ResponseWriter) error
+}
+
+type ListMerchantOrders200JSONResponse OrderPage
+
+func (response ListMerchantOrders200JSONResponse) VisitListMerchantOrdersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMerchantOrdersdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListMerchantOrdersdefaultJSONResponse) VisitListMerchantOrdersResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMerchantOrderRequestObject struct {
+	OrderId OrderId `json:"orderId"`
+}
+
+type GetMerchantOrderResponseObject interface {
+	VisitGetMerchantOrderResponse(w http.ResponseWriter) error
+}
+
+type GetMerchantOrder200JSONResponse Order
+
+func (response GetMerchantOrder200JSONResponse) VisitGetMerchantOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetMerchantOrderdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetMerchantOrderdefaultJSONResponse) VisitGetMerchantOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ShipMerchantOrderRequestObject struct {
+	OrderId OrderId `json:"orderId"`
+	Body    *ShipMerchantOrderJSONRequestBody
+}
+
+type ShipMerchantOrderResponseObject interface {
+	VisitShipMerchantOrderResponse(w http.ResponseWriter) error
+}
+
+type ShipMerchantOrder200JSONResponse Order
+
+func (response ShipMerchantOrder200JSONResponse) VisitShipMerchantOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ShipMerchantOrderdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ShipMerchantOrderdefaultJSONResponse) VisitShipMerchantOrderResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -4862,6 +6584,85 @@ func (response UpdateMerchantProfiledefaultJSONResponse) VisitUpdateMerchantProf
 	return err
 }
 
+type ListMerchantRefundsRequestObject struct {
+	Params ListMerchantRefundsParams
+}
+
+type ListMerchantRefundsResponseObject interface {
+	VisitListMerchantRefundsResponse(w http.ResponseWriter) error
+}
+
+type ListMerchantRefunds200JSONResponse OrderRefundPage
+
+func (response ListMerchantRefunds200JSONResponse) VisitListMerchantRefundsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListMerchantRefundsdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListMerchantRefundsdefaultJSONResponse) VisitListMerchantRefundsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReviewMerchantRefundRequestObject struct {
+	RefundId RefundId `json:"refundId"`
+	Body     *ReviewMerchantRefundJSONRequestBody
+}
+
+type ReviewMerchantRefundResponseObject interface {
+	VisitReviewMerchantRefundResponse(w http.ResponseWriter) error
+}
+
+type ReviewMerchantRefund200JSONResponse OrderRefund
+
+func (response ReviewMerchantRefund200JSONResponse) VisitReviewMerchantRefundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ReviewMerchantRefunddefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ReviewMerchantRefunddefaultJSONResponse) VisitReviewMerchantRefundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type ListVisibleModulesRequestObject struct {
 }
 
@@ -5018,6 +6819,84 @@ func (response GetOrderdefaultJSONResponse) VisitGetOrderResponse(w http.Respons
 	return err
 }
 
+type CancelOrderRequestObject struct {
+	OrderId OrderId `json:"orderId"`
+}
+
+type CancelOrderResponseObject interface {
+	VisitCancelOrderResponse(w http.ResponseWriter) error
+}
+
+type CancelOrder200JSONResponse Order
+
+func (response CancelOrder200JSONResponse) VisitCancelOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CancelOrderdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CancelOrderdefaultJSONResponse) VisitCancelOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmOrderRequestObject struct {
+	OrderId OrderId `json:"orderId"`
+}
+
+type ConfirmOrderResponseObject interface {
+	VisitConfirmOrderResponse(w http.ResponseWriter) error
+}
+
+type ConfirmOrder200JSONResponse Order
+
+func (response ConfirmOrder200JSONResponse) VisitConfirmOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ConfirmOrderdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ConfirmOrderdefaultJSONResponse) VisitConfirmOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
 type PrepayOrderRequestObject struct {
 	OrderId OrderId `json:"orderId"`
 }
@@ -5046,6 +6925,125 @@ type PrepayOrderdefaultJSONResponse struct {
 }
 
 func (response PrepayOrderdefaultJSONResponse) VisitPrepayOrderResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrderRefundRequestObject struct {
+	OrderId OrderId `json:"orderId"`
+}
+
+type GetOrderRefundResponseObject interface {
+	VisitGetOrderRefundResponse(w http.ResponseWriter) error
+}
+
+type GetOrderRefund200JSONResponse OrderRefund
+
+func (response GetOrderRefund200JSONResponse) VisitGetOrderRefundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type GetOrderRefunddefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response GetOrderRefunddefaultJSONResponse) VisitGetOrderRefundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestOrderRefundRequestObject struct {
+	OrderId OrderId `json:"orderId"`
+	Body    *RequestOrderRefundJSONRequestBody
+}
+
+type RequestOrderRefundResponseObject interface {
+	VisitRequestOrderRefundResponse(w http.ResponseWriter) error
+}
+
+type RequestOrderRefund201JSONResponse OrderRefund
+
+func (response RequestOrderRefund201JSONResponse) VisitRequestOrderRefundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type RequestOrderRefunddefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response RequestOrderRefunddefaultJSONResponse) VisitRequestOrderRefundResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrderReviewRequestObject struct {
+	OrderId OrderId `json:"orderId"`
+	Body    *CreateOrderReviewJSONRequestBody
+}
+
+type CreateOrderReviewResponseObject interface {
+	VisitCreateOrderReviewResponse(w http.ResponseWriter) error
+}
+
+type CreateOrderReview201JSONResponse ProductReview
+
+func (response CreateOrderReview201JSONResponse) VisitCreateOrderReviewResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(201)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type CreateOrderReviewdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response CreateOrderReviewdefaultJSONResponse) VisitCreateOrderReviewResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -5163,6 +7161,46 @@ type GetProductdefaultJSONResponse struct {
 }
 
 func (response GetProductdefaultJSONResponse) VisitGetProductResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(response.StatusCode)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProductReviewsRequestObject struct {
+	ProductId ProductId `json:"productId"`
+	Params    ListProductReviewsParams
+}
+
+type ListProductReviewsResponseObject interface {
+	VisitListProductReviewsResponse(w http.ResponseWriter) error
+}
+
+type ListProductReviews200JSONResponse ProductReviewPage
+
+func (response ListProductReviews200JSONResponse) VisitListProductReviewsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(response); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(200)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type ListProductReviewsdefaultJSONResponse struct {
+	Body       Problem
+	StatusCode int
+}
+
+func (response ListProductReviewsdefaultJSONResponse) VisitListProductReviewsResponse(w http.ResponseWriter) error {
 
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(response.Body); err != nil {
@@ -5887,6 +7925,21 @@ func (response HealthzdefaultJSONResponse) VisitHealthzResponse(w http.ResponseW
 
 // StrictServerInterface represents all server handlers.
 type StrictServerInterface interface {
+	// ListAddresses 收货地址列表（默认地址在前）
+	// (GET /api/v1/addresses)
+	ListAddresses(ctx context.Context, request ListAddressesRequestObject) (ListAddressesResponseObject, error)
+	// CreateAddress 新增收货地址
+	// (POST /api/v1/addresses)
+	CreateAddress(ctx context.Context, request CreateAddressRequestObject) (CreateAddressResponseObject, error)
+	// DeleteAddress 删除收货地址
+	// (DELETE /api/v1/addresses/{addressId})
+	DeleteAddress(ctx context.Context, request DeleteAddressRequestObject) (DeleteAddressResponseObject, error)
+	// UpdateAddress 修改收货地址（不改变默认标记）
+	// (PUT /api/v1/addresses/{addressId})
+	UpdateAddress(ctx context.Context, request UpdateAddressRequestObject) (UpdateAddressResponseObject, error)
+	// SetDefaultAddress 设为默认收货地址
+	// (POST /api/v1/addresses/{addressId}/default)
+	SetDefaultAddress(ctx context.Context, request SetDefaultAddressRequestObject) (SetDefaultAddressResponseObject, error)
 	// ListMerchants 商户入驻审核队列
 	// (GET /api/v1/admin/merchants)
 	ListMerchants(ctx context.Context, request ListMerchantsRequestObject) (ListMerchantsResponseObject, error)
@@ -5914,6 +7967,12 @@ type StrictServerInterface interface {
 	// ReviewProduct 审核商品
 	// (POST /api/v1/admin/products/{productId}/review)
 	ReviewProduct(ctx context.Context, request ReviewProductRequestObject) (ReviewProductResponseObject, error)
+	// ListAdminRefunds 平台退款申请列表
+	// (GET /api/v1/admin/refunds)
+	ListAdminRefunds(ctx context.Context, request ListAdminRefundsRequestObject) (ListAdminRefundsResponseObject, error)
+	// ReviewAdminRefund 平台裁决退款申请
+	// (POST /api/v1/admin/refunds/{refundId}/review)
+	ReviewAdminRefund(ctx context.Context, request ReviewAdminRefundRequestObject) (ReviewAdminRefundResponseObject, error)
 	// LoginAdmin 管理员端登录（手机号 + 密码）
 	// (POST /api/v1/auth/admin/login)
 	LoginAdmin(ctx context.Context, request LoginAdminRequestObject) (LoginAdminResponseObject, error)
@@ -5941,9 +8000,27 @@ type StrictServerInterface interface {
 	// PutCartItem 加购 / 改数量（upsert）
 	// (PUT /api/v1/cart/items/{skuId})
 	PutCartItem(ctx context.Context, request PutCartItemRequestObject) (PutCartItemResponseObject, error)
+	// ListFavorites 我的收藏列表
+	// (GET /api/v1/favorites)
+	ListFavorites(ctx context.Context, request ListFavoritesRequestObject) (ListFavoritesResponseObject, error)
+	// RemoveFavorite 取消收藏（幂等）
+	// (DELETE /api/v1/favorites/{productId})
+	RemoveFavorite(ctx context.Context, request RemoveFavoriteRequestObject) (RemoveFavoriteResponseObject, error)
+	// AddFavorite 收藏商品（幂等）
+	// (PUT /api/v1/favorites/{productId})
+	AddFavorite(ctx context.Context, request AddFavoriteRequestObject) (AddFavoriteResponseObject, error)
 	// GetMe 当前登录用户
 	// (GET /api/v1/me)
 	GetMe(ctx context.Context, request GetMeRequestObject) (GetMeResponseObject, error)
+	// ListMerchantOrders 商户订单列表
+	// (GET /api/v1/merchant/orders)
+	ListMerchantOrders(ctx context.Context, request ListMerchantOrdersRequestObject) (ListMerchantOrdersResponseObject, error)
+	// GetMerchantOrder 商户订单详情（仅本商户订单）
+	// (GET /api/v1/merchant/orders/{orderId})
+	GetMerchantOrder(ctx context.Context, request GetMerchantOrderRequestObject) (GetMerchantOrderResponseObject, error)
+	// ShipMerchantOrder 商户发货
+	// (POST /api/v1/merchant/orders/{orderId}/ship)
+	ShipMerchantOrder(ctx context.Context, request ShipMerchantOrderRequestObject) (ShipMerchantOrderResponseObject, error)
 	// ListMerchantProducts 我的商品列表（含全部状态）
 	// (GET /api/v1/merchant/products)
 	ListMerchantProducts(ctx context.Context, request ListMerchantProductsRequestObject) (ListMerchantProductsResponseObject, error)
@@ -5977,6 +8054,12 @@ type StrictServerInterface interface {
 	// UpdateMerchantProfile 更新入驻资料 / 被驳回后重新提交
 	// (PUT /api/v1/merchant/profile)
 	UpdateMerchantProfile(ctx context.Context, request UpdateMerchantProfileRequestObject) (UpdateMerchantProfileResponseObject, error)
+	// ListMerchantRefunds 商户退款申请列表
+	// (GET /api/v1/merchant/refunds)
+	ListMerchantRefunds(ctx context.Context, request ListMerchantRefundsRequestObject) (ListMerchantRefundsResponseObject, error)
+	// ReviewMerchantRefund 商户裁决退款申请
+	// (POST /api/v1/merchant/refunds/{refundId}/review)
+	ReviewMerchantRefund(ctx context.Context, request ReviewMerchantRefundRequestObject) (ReviewMerchantRefundResponseObject, error)
 	// ListVisibleModules 当前调用方可见的模块
 	// (GET /api/v1/modules)
 	ListVisibleModules(ctx context.Context, request ListVisibleModulesRequestObject) (ListVisibleModulesResponseObject, error)
@@ -5989,9 +8072,24 @@ type StrictServerInterface interface {
 	// GetOrder 订单详情
 	// (GET /api/v1/orders/{orderId})
 	GetOrder(ctx context.Context, request GetOrderRequestObject) (GetOrderResponseObject, error)
+	// CancelOrder 取消待支付订单
+	// (POST /api/v1/orders/{orderId}/cancel)
+	CancelOrder(ctx context.Context, request CancelOrderRequestObject) (CancelOrderResponseObject, error)
+	// ConfirmOrder 确认收货
+	// (POST /api/v1/orders/{orderId}/confirm)
+	ConfirmOrder(ctx context.Context, request ConfirmOrderRequestObject) (ConfirmOrderResponseObject, error)
 	// PrepayOrder 发起支付（预下单）
 	// (POST /api/v1/orders/{orderId}/pay)
 	PrepayOrder(ctx context.Context, request PrepayOrderRequestObject) (PrepayOrderResponseObject, error)
+	// GetOrderRefund 订单最近一次退款申请
+	// (GET /api/v1/orders/{orderId}/refund)
+	GetOrderRefund(ctx context.Context, request GetOrderRefundRequestObject) (GetOrderRefundResponseObject, error)
+	// RequestOrderRefund 申请整单退款
+	// (POST /api/v1/orders/{orderId}/refund)
+	RequestOrderRefund(ctx context.Context, request RequestOrderRefundRequestObject) (RequestOrderRefundResponseObject, error)
+	// CreateOrderReview 评价已完成订单中的一条商品明细
+	// (POST /api/v1/orders/{orderId}/reviews)
+	CreateOrderReview(ctx context.Context, request CreateOrderReviewRequestObject) (CreateOrderReviewResponseObject, error)
 	// MockPayNotify 手动触发一笔 mock 支付成功回调
 	// (POST /api/v1/pay/mock/notify)
 	MockPayNotify(ctx context.Context, request MockPayNotifyRequestObject) (MockPayNotifyResponseObject, error)
@@ -6001,6 +8099,9 @@ type StrictServerInterface interface {
 	// GetProduct 商品详情（含 SKU）
 	// (GET /api/v1/products/{productId})
 	GetProduct(ctx context.Context, request GetProductRequestObject) (GetProductResponseObject, error)
+	// ListProductReviews 商品评价列表（公开）
+	// (GET /api/v1/products/{productId}/reviews)
+	ListProductReviews(ctx context.Context, request ListProductReviewsRequestObject) (ListProductReviewsResponseObject, error)
 	// ListResources 浏览已发布资源
 	// (GET /api/v1/resources)
 	ListResources(ctx context.Context, request ListResourcesRequestObject) (ListResourcesResponseObject, error)
@@ -6094,6 +8195,146 @@ type strictHandler struct {
 	ssi         StrictServerInterface
 	middlewares []StrictMiddlewareFunc
 	options     StrictHTTPServerOptions
+}
+
+// ListAddresses operation middleware
+func (sh *strictHandler) ListAddresses(w http.ResponseWriter, r *http.Request) {
+	var request ListAddressesRequestObject
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAddresses(ctx, request.(ListAddressesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAddresses")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAddressesResponseObject); ok {
+		if err := validResponse.VisitListAddressesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateAddress operation middleware
+func (sh *strictHandler) CreateAddress(w http.ResponseWriter, r *http.Request) {
+	var request CreateAddressRequestObject
+
+	var body CreateAddressJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateAddress(ctx, request.(CreateAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateAddressResponseObject); ok {
+		if err := validResponse.VisitCreateAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// DeleteAddress operation middleware
+func (sh *strictHandler) DeleteAddress(w http.ResponseWriter, r *http.Request, addressId AddressId) {
+	var request DeleteAddressRequestObject
+
+	request.AddressId = addressId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.DeleteAddress(ctx, request.(DeleteAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "DeleteAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(DeleteAddressResponseObject); ok {
+		if err := validResponse.VisitDeleteAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// UpdateAddress operation middleware
+func (sh *strictHandler) UpdateAddress(w http.ResponseWriter, r *http.Request, addressId AddressId) {
+	var request UpdateAddressRequestObject
+
+	request.AddressId = addressId
+
+	var body UpdateAddressJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.UpdateAddress(ctx, request.(UpdateAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "UpdateAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(UpdateAddressResponseObject); ok {
+		if err := validResponse.VisitUpdateAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// SetDefaultAddress operation middleware
+func (sh *strictHandler) SetDefaultAddress(w http.ResponseWriter, r *http.Request, addressId AddressId) {
+	var request SetDefaultAddressRequestObject
+
+	request.AddressId = addressId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.SetDefaultAddress(ctx, request.(SetDefaultAddressRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "SetDefaultAddress")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(SetDefaultAddressResponseObject); ok {
+		if err := validResponse.VisitSetDefaultAddressResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
 }
 
 // ListMerchants operation middleware
@@ -6349,6 +8590,65 @@ func (sh *strictHandler) ReviewProduct(w http.ResponseWriter, r *http.Request, p
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(ReviewProductResponseObject); ok {
 		if err := validResponse.VisitReviewProductResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListAdminRefunds operation middleware
+func (sh *strictHandler) ListAdminRefunds(w http.ResponseWriter, r *http.Request, params ListAdminRefundsParams) {
+	var request ListAdminRefundsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListAdminRefunds(ctx, request.(ListAdminRefundsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListAdminRefunds")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListAdminRefundsResponseObject); ok {
+		if err := validResponse.VisitListAdminRefundsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReviewAdminRefund operation middleware
+func (sh *strictHandler) ReviewAdminRefund(w http.ResponseWriter, r *http.Request, refundId RefundId) {
+	var request ReviewAdminRefundRequestObject
+
+	request.RefundId = refundId
+
+	var body ReviewAdminRefundJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReviewAdminRefund(ctx, request.(ReviewAdminRefundRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReviewAdminRefund")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReviewAdminRefundResponseObject); ok {
+		if err := validResponse.VisitReviewAdminRefundResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -6625,6 +8925,84 @@ func (sh *strictHandler) PutCartItem(w http.ResponseWriter, r *http.Request, sku
 	}
 }
 
+// ListFavorites operation middleware
+func (sh *strictHandler) ListFavorites(w http.ResponseWriter, r *http.Request, params ListFavoritesParams) {
+	var request ListFavoritesRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListFavorites(ctx, request.(ListFavoritesRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListFavorites")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListFavoritesResponseObject); ok {
+		if err := validResponse.VisitListFavoritesResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RemoveFavorite operation middleware
+func (sh *strictHandler) RemoveFavorite(w http.ResponseWriter, r *http.Request, productId ProductId) {
+	var request RemoveFavoriteRequestObject
+
+	request.ProductId = productId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RemoveFavorite(ctx, request.(RemoveFavoriteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RemoveFavorite")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RemoveFavoriteResponseObject); ok {
+		if err := validResponse.VisitRemoveFavoriteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// AddFavorite operation middleware
+func (sh *strictHandler) AddFavorite(w http.ResponseWriter, r *http.Request, productId ProductId) {
+	var request AddFavoriteRequestObject
+
+	request.ProductId = productId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.AddFavorite(ctx, request.(AddFavoriteRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "AddFavorite")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(AddFavoriteResponseObject); ok {
+		if err := validResponse.VisitAddFavoriteResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // GetMe operation middleware
 func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 	var request GetMeRequestObject
@@ -6642,6 +9020,91 @@ func (sh *strictHandler) GetMe(w http.ResponseWriter, r *http.Request) {
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetMeResponseObject); ok {
 		if err := validResponse.VisitGetMeResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListMerchantOrders operation middleware
+func (sh *strictHandler) ListMerchantOrders(w http.ResponseWriter, r *http.Request, params ListMerchantOrdersParams) {
+	var request ListMerchantOrdersRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMerchantOrders(ctx, request.(ListMerchantOrdersRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMerchantOrders")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMerchantOrdersResponseObject); ok {
+		if err := validResponse.VisitListMerchantOrdersResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetMerchantOrder operation middleware
+func (sh *strictHandler) GetMerchantOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	var request GetMerchantOrderRequestObject
+
+	request.OrderId = orderId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetMerchantOrder(ctx, request.(GetMerchantOrderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetMerchantOrder")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetMerchantOrderResponseObject); ok {
+		if err := validResponse.VisitGetMerchantOrderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ShipMerchantOrder operation middleware
+func (sh *strictHandler) ShipMerchantOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	var request ShipMerchantOrderRequestObject
+
+	request.OrderId = orderId
+
+	var body ShipMerchantOrderJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ShipMerchantOrder(ctx, request.(ShipMerchantOrderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ShipMerchantOrder")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ShipMerchantOrderResponseObject); ok {
+		if err := validResponse.VisitShipMerchantOrderResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -6950,6 +9413,65 @@ func (sh *strictHandler) UpdateMerchantProfile(w http.ResponseWriter, r *http.Re
 	}
 }
 
+// ListMerchantRefunds operation middleware
+func (sh *strictHandler) ListMerchantRefunds(w http.ResponseWriter, r *http.Request, params ListMerchantRefundsParams) {
+	var request ListMerchantRefundsRequestObject
+
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListMerchantRefunds(ctx, request.(ListMerchantRefundsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListMerchantRefunds")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListMerchantRefundsResponseObject); ok {
+		if err := validResponse.VisitListMerchantRefundsResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ReviewMerchantRefund operation middleware
+func (sh *strictHandler) ReviewMerchantRefund(w http.ResponseWriter, r *http.Request, refundId RefundId) {
+	var request ReviewMerchantRefundRequestObject
+
+	request.RefundId = refundId
+
+	var body ReviewMerchantRefundJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ReviewMerchantRefund(ctx, request.(ReviewMerchantRefundRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ReviewMerchantRefund")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ReviewMerchantRefundResponseObject); ok {
+		if err := validResponse.VisitReviewMerchantRefundResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // ListVisibleModules operation middleware
 func (sh *strictHandler) ListVisibleModules(w http.ResponseWriter, r *http.Request) {
 	var request ListVisibleModulesRequestObject
@@ -7059,6 +9581,58 @@ func (sh *strictHandler) GetOrder(w http.ResponseWriter, r *http.Request, orderI
 	}
 }
 
+// CancelOrder operation middleware
+func (sh *strictHandler) CancelOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	var request CancelOrderRequestObject
+
+	request.OrderId = orderId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CancelOrder(ctx, request.(CancelOrderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CancelOrder")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CancelOrderResponseObject); ok {
+		if err := validResponse.VisitCancelOrderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ConfirmOrder operation middleware
+func (sh *strictHandler) ConfirmOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	var request ConfirmOrderRequestObject
+
+	request.OrderId = orderId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ConfirmOrder(ctx, request.(ConfirmOrderRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ConfirmOrder")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ConfirmOrderResponseObject); ok {
+		if err := validResponse.VisitConfirmOrderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
 // PrepayOrder operation middleware
 func (sh *strictHandler) PrepayOrder(w http.ResponseWriter, r *http.Request, orderId OrderId) {
 	var request PrepayOrderRequestObject
@@ -7078,6 +9652,98 @@ func (sh *strictHandler) PrepayOrder(w http.ResponseWriter, r *http.Request, ord
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(PrepayOrderResponseObject); ok {
 		if err := validResponse.VisitPrepayOrderResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// GetOrderRefund operation middleware
+func (sh *strictHandler) GetOrderRefund(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	var request GetOrderRefundRequestObject
+
+	request.OrderId = orderId
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.GetOrderRefund(ctx, request.(GetOrderRefundRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "GetOrderRefund")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(GetOrderRefundResponseObject); ok {
+		if err := validResponse.VisitGetOrderRefundResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// RequestOrderRefund operation middleware
+func (sh *strictHandler) RequestOrderRefund(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	var request RequestOrderRefundRequestObject
+
+	request.OrderId = orderId
+
+	var body RequestOrderRefundJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.RequestOrderRefund(ctx, request.(RequestOrderRefundRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "RequestOrderRefund")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(RequestOrderRefundResponseObject); ok {
+		if err := validResponse.VisitRequestOrderRefundResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// CreateOrderReview operation middleware
+func (sh *strictHandler) CreateOrderReview(w http.ResponseWriter, r *http.Request, orderId OrderId) {
+	var request CreateOrderReviewRequestObject
+
+	request.OrderId = orderId
+
+	var body CreateOrderReviewJSONRequestBody
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		sh.options.RequestErrorHandlerFunc(w, r, fmt.Errorf("can't decode JSON body: %w", err))
+		return
+	}
+	request.Body = &body
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.CreateOrderReview(ctx, request.(CreateOrderReviewRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "CreateOrderReview")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(CreateOrderReviewResponseObject); ok {
+		if err := validResponse.VisitCreateOrderReviewResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {
@@ -7161,6 +9827,33 @@ func (sh *strictHandler) GetProduct(w http.ResponseWriter, r *http.Request, prod
 		sh.options.ResponseErrorHandlerFunc(w, r, err)
 	} else if validResponse, ok := response.(GetProductResponseObject); ok {
 		if err := validResponse.VisitGetProductResponse(w); err != nil {
+			sh.options.ResponseErrorHandlerFunc(w, r, err)
+		}
+	} else if response != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, fmt.Errorf("unexpected response type: %T", response))
+	}
+}
+
+// ListProductReviews operation middleware
+func (sh *strictHandler) ListProductReviews(w http.ResponseWriter, r *http.Request, productId ProductId, params ListProductReviewsParams) {
+	var request ListProductReviewsRequestObject
+
+	request.ProductId = productId
+	request.Params = params
+
+	handler := func(ctx context.Context, w http.ResponseWriter, r *http.Request, request interface{}) (interface{}, error) {
+		return sh.ssi.ListProductReviews(ctx, request.(ListProductReviewsRequestObject))
+	}
+	for _, middleware := range sh.middlewares {
+		handler = middleware(handler, "ListProductReviews")
+	}
+
+	response, err := handler(r.Context(), w, r, request)
+
+	if err != nil {
+		sh.options.ResponseErrorHandlerFunc(w, r, err)
+	} else if validResponse, ok := response.(ListProductReviewsResponseObject); ok {
+		if err := validResponse.VisitListProductReviewsResponse(w); err != nil {
 			sh.options.ResponseErrorHandlerFunc(w, r, err)
 		}
 	} else if response != nil {

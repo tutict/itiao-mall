@@ -76,6 +76,23 @@ func TestRatePolicy_CoversEveryContractEndpoint(t *testing.T) {
 	}
 }
 
+func TestRatePolicy_FavoritesHaveOwnAction(t *testing.T) {
+	_, authDefaults := testRateDefaults()
+	table := ratePolicy(authDefaults)
+	put := lookupRateRule(table, http.MethodPut, "/api/v1/favorites/123e4567-e89b-12d3-a456-426614174000")
+	get := lookupRateRule(table, http.MethodGet, "/api/v1/favorites")
+	if put.Scope != ratelimit.ScopeWrite || put.Action != actFavorite {
+		t.Fatalf("收藏写规则 = %#v，想要 write/%s", put, actFavorite)
+	}
+	if get.Action != actFavorite || get.Scope == "" {
+		t.Fatalf("我的收藏列表未被收藏规则覆盖: %#v", get)
+	}
+	cart := lookupRateRule(table, http.MethodPut, "/api/v1/cart/items/x")
+	if put.Action == cart.Action {
+		t.Fatalf("收藏与购物车共用计数桶（%s）—— 刷加购会把收藏额度一起吃掉", put.Action)
+	}
+}
+
 func TestRatePolicy_UploadUsesItsOwnBoundedAction(t *testing.T) {
 	_, authDefaults := testRateDefaults()
 	table := ratePolicy(authDefaults)
