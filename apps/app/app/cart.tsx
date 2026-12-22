@@ -1,13 +1,15 @@
-import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
-import type { Cart, CartItem } from '../src/api/client';
-import { formatCents } from '../src/format';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
+import type { Address, Cart, CartItem } from '../src/api/client';
+import { formatCents, pickDefaultAddress } from '../src/format';
 import { useSession } from '../src/session';
+import { ShippingAddressCard } from '../src/shipping';
 import { Button, Card, ErrorText, Loading, Muted, Price, Row, Screen, Title } from '../src/ui';
 
 export default function CartScreen() {
   const { api, state } = useSession();
   const [cart, setCart] = useState<Cart | null>(null);
+  const [address, setAddress] = useState<Address | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -17,10 +19,11 @@ export default function CartScreen() {
       setLoading(false);
       return;
     }
-    setLoading(true);
     setError(null);
     try {
-      setCart(await api.getCart());
+      const [nextCart, addressList] = await Promise.all([api.getCart(), api.listAddresses()]);
+      setCart(nextCart);
+      setAddress(pickDefaultAddress(addressList.items));
     } catch (e) {
       setError(e instanceof Error ? e.message : '加载购物车失败');
     } finally {
@@ -28,9 +31,12 @@ export default function CartScreen() {
     }
   }, [api, state.status]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  // 用 focus 而不是 mount：从地址簿页返回时要把新增/切换的默认地址带回来。
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
 
   async function changeQty(item: CartItem, qty: number) {
     setBusy(true);
@@ -59,6 +65,10 @@ export default function CartScreen() {
 
   async function checkout() {
     if (!cart || cart.items.length === 0) return;
+    if (!address) {
+      setError('请先添加收货地址');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -66,6 +76,7 @@ export default function CartScreen() {
       const order = await api.createOrder(
         cart.items.map((i) => ({ sku_id: i.sku_id, qty: i.qty })),
         key,
+        address.id,
       );
       router.push(`/order/${order.id}`);
     } catch (e) {
@@ -75,6 +86,7 @@ export default function CartScreen() {
     }
   }
 
+  if (state.status === 'loading') return <Loading label="恢复会话" />;
   if (state.status !== 'authed') {
     return (
       <Screen>
@@ -132,13 +144,22 @@ export default function CartScreen() {
       ))}
 
       {cart && cart.items.length > 0 ? (
-        <Card>
-          <Row style={{ justifyContent: 'space-between' }}>
-            <Title>合计</Title>
-            <Price size={20}>{formatCents(cart.total_cents)}</Price>
-          </Row>
-          <Button label="去结算" loading={busy} onPress={() => void checkout()} />
-        </Card>
+        <>
+          <ShippingAddressCard address={address} />
+          <Card>
+            <Row style={{ justifyContent: 'space-between' }}>
+              <Title>合计</Title>
+              <Price size={20}>{formatCents(cart.total_cents)}</Price>
+            </Row>
+            {!address ? <Muted>添加收货地址后才能去结算。</Muted> : null}
+            <Button
+              label="去结算"
+              loading={busy}
+              disabled={!address}
+              onPress={() => void checkout()}
+            />
+          </Card>
+        </>
       ) : null}
     </Screen>
   );

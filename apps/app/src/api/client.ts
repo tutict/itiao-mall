@@ -11,7 +11,9 @@
 import type { components } from '@itiao/api-contract';
 import type { File as NativeFile } from 'expo-file-system';
 
-const RESOURCE_TRANSFER_TIMEOUT_MS = Number(process.env.EXPO_PUBLIC_RESOURCE_TRANSFER_TIMEOUT_MS ?? 600_000);
+const RESOURCE_TRANSFER_TIMEOUT_MS = Number(
+  process.env.EXPO_PUBLIC_RESOURCE_TRANSFER_TIMEOUT_MS ?? 600_000,
+);
 
 export type User = components['schemas']['User'];
 export type UserRole = components['schemas']['UserRole'];
@@ -27,6 +29,23 @@ export type CartItem = components['schemas']['CartItem'];
 export type Order = components['schemas']['Order'];
 export type OrderStatus = components['schemas']['OrderStatus'];
 export type OrderPage = components['schemas']['OrderPage'];
+export type OrderRefund = components['schemas']['OrderRefund'];
+export type OrderRefundStatus = components['schemas']['OrderRefundStatus'];
+export type OrderRefundPage = components['schemas']['OrderRefundPage'];
+export type Address = components['schemas']['Address'];
+export type AddressList = components['schemas']['AddressList'];
+export type CreateAddressRequest = components['schemas']['CreateAddressRequest'];
+export type UpdateAddressRequest = components['schemas']['UpdateAddressRequest'];
+export type RefundDecision = components['schemas']['RefundDecision'];
+export type ReviewRefundRequest = components['schemas']['ReviewRefundRequest'];
+export type ShipOrderRequest = components['schemas']['ShipOrderRequest'];
+// ---- 评价与收藏（P0-7）----
+export type ProductReview = components['schemas']['ProductReview'];
+export type ProductReviewPage = components['schemas']['ProductReviewPage'];
+export type CreateReviewRequest = components['schemas']['CreateReviewRequest'];
+export type FavoriteState = components['schemas']['FavoriteState'];
+export type FavoriteItem = components['schemas']['FavoriteItem'];
+export type FavoritePage = components['schemas']['FavoritePage'];
 export type PrepayResult = components['schemas']['PrepayResult'];
 export type MockNotifyResult = components['schemas']['MockNotifyResult'];
 export type Problem = components['schemas']['Problem'];
@@ -142,7 +161,9 @@ export class ApiClient {
 
   registerMerchant(body: MerchantRegisterRequest) {
     return this.request<AuthSession>('/api/v1/auth/merchant/register', {
-      method: 'POST', auth: false, body,
+      method: 'POST',
+      auth: false,
+      body,
     });
   }
 
@@ -180,12 +201,42 @@ export class ApiClient {
   }
 
   // ---------------------------------------------------------------- 商品
+  // 登录态可选携带：匿名可浏览，登录时带 token 才能拿到 is_favorited 的真实值
+  // （后端公开路径会解析合法 token 注入 claims）。
   listProducts(params: { q?: string; category?: string; page?: number; page_size?: number } = {}) {
-    return this.request<ProductPage>('/api/v1/products', { auth: false, query: params });
+    return this.request<ProductPage>('/api/v1/products', {
+      auth: !!this.hooks.getSession(),
+      query: params,
+    });
   }
 
   getProduct(productId: string) {
-    return this.request<ProductDetail>(`/api/v1/products/${productId}`, { auth: false });
+    return this.request<ProductDetail>(`/api/v1/products/${productId}`, {
+      auth: !!this.hooks.getSession(),
+    });
+  }
+
+  /** 公开商品评价列表（无需登录）。 */
+  listProductReviews(productId: string, params: { page?: number; page_size?: number } = {}) {
+    return this.request<ProductReviewPage>(`/api/v1/products/${productId}/reviews`, {
+      auth: false,
+      query: params,
+    });
+  }
+
+  // ---------------------------------------------------------------- 收藏
+  listFavorites(params: { page?: number; page_size?: number } = {}) {
+    return this.request<FavoritePage>('/api/v1/favorites', { query: params });
+  }
+
+  /** 幂等收藏；重复调用不会报错。 */
+  addFavorite(productId: string) {
+    return this.request<FavoriteState>(`/api/v1/favorites/${productId}`, { method: 'PUT' });
+  }
+
+  /** 幂等取消收藏；没收藏过也会成功。 */
+  removeFavorite(productId: string) {
+    return this.request<FavoriteState>(`/api/v1/favorites/${productId}`, { method: 'DELETE' });
   }
 
   // ---------------------------------------------------------------- 购物车
@@ -206,16 +257,116 @@ export class ApiClient {
     return this.request<OrderPage>('/api/v1/orders', { query: params });
   }
 
-  createOrder(items: { sku_id: string; qty: number }[], idempotencyKey?: string) {
+  // ---- 收货地址簿（P0-7）----
+  listAddresses() {
+    return this.request<AddressList>('/api/v1/addresses');
+  }
+
+  createAddress(body: CreateAddressRequest) {
+    return this.request<Address>('/api/v1/addresses', { method: 'POST', body });
+  }
+
+  /** 修改地址内容；不改变默认标记（默认地址用 setDefaultAddress 切换）。 */
+  updateAddress(addressId: string, body: UpdateAddressRequest) {
+    return this.request<Address>(`/api/v1/addresses/${addressId}`, { method: 'PUT', body });
+  }
+
+  deleteAddress(addressId: string) {
+    return this.request<void>(`/api/v1/addresses/${addressId}`, { method: 'DELETE' });
+  }
+
+  setDefaultAddress(addressId: string) {
+    return this.request<Address>(`/api/v1/addresses/${addressId}/default`, { method: 'POST' });
+  }
+
+  createOrder(
+    items: { sku_id: string; qty: number }[],
+    idempotencyKey?: string,
+    addressId?: string,
+  ) {
     return this.request<Order>('/api/v1/orders', {
       method: 'POST',
-      body: { items },
+      // 实物订单必须有收货地址；不传 address_id 时后端取默认地址。
+      body: addressId ? { items, address_id: addressId } : { items },
       idempotencyKey,
     });
   }
 
   getOrder(orderId: string) {
     return this.request<Order>(`/api/v1/orders/${orderId}`);
+  }
+
+  // ---- 履约与售后（用户端）----
+  /** 取消未支付订单（后端 CAS 原状态并释放预占库存）。 */
+  cancelOrder(orderId: string) {
+    return this.request<Order>(`/api/v1/orders/${orderId}/cancel`, { method: 'POST' });
+  }
+
+  /** 确认收货：仅 SHIPPED 订单可用。 */
+  confirmOrder(orderId: string) {
+    return this.request<Order>(`/api/v1/orders/${orderId}/confirm`, { method: 'POST' });
+  }
+
+  /** 查询订单最新退款申请；没有退款申请时后端回 404。 */
+  getOrderRefund(orderId: string) {
+    return this.request<OrderRefund>(`/api/v1/orders/${orderId}/refund`);
+  }
+
+  /** 申请退款（仅 PAID / SHIPPED 订单）；重复提交返回既有申请。 */
+  requestOrderRefund(orderId: string, reason: string) {
+    return this.request<OrderRefund>(`/api/v1/orders/${orderId}/refund`, {
+      method: 'POST',
+      body: { reason },
+    });
+  }
+
+  /** 评价已完成订单中的一条明细；一明细只能评一次（重复回 409）。 */
+  createOrderReview(orderId: string, body: CreateReviewRequest) {
+    return this.request<ProductReview>(`/api/v1/orders/${orderId}/reviews`, {
+      method: 'POST',
+      body,
+    });
+  }
+
+  // ---- 履约与售后（商户端）----
+  listMerchantOrders(params: { status?: OrderStatus; page?: number; page_size?: number } = {}) {
+    return this.request<OrderPage>('/api/v1/merchant/orders', { query: params });
+  }
+
+  getMerchantOrder(orderId: string) {
+    return this.request<Order>(`/api/v1/merchant/orders/${orderId}`);
+  }
+
+  shipMerchantOrder(orderId: string, body: ShipOrderRequest) {
+    return this.request<Order>(`/api/v1/merchant/orders/${orderId}/ship`, {
+      method: 'POST',
+      body,
+    });
+  }
+
+  listMerchantRefunds(
+    params: { status?: OrderRefundStatus; page?: number; page_size?: number } = {},
+  ) {
+    return this.request<OrderRefundPage>('/api/v1/merchant/refunds', { query: params });
+  }
+
+  reviewMerchantRefund(refundId: string, body: ReviewRefundRequest) {
+    return this.request<OrderRefund>(`/api/v1/merchant/refunds/${refundId}/review`, {
+      method: 'POST',
+      body,
+    });
+  }
+
+  // ---- 售后（平台端）----
+  listAdminRefunds(params: { status?: OrderRefundStatus; page?: number; page_size?: number } = {}) {
+    return this.request<OrderRefundPage>('/api/v1/admin/refunds', { query: params });
+  }
+
+  reviewAdminRefund(refundId: string, body: ReviewRefundRequest) {
+    return this.request<OrderRefund>(`/api/v1/admin/refunds/${refundId}/review`, {
+      method: 'POST',
+      body,
+    });
   }
 
   // ---------------------------------------------------------------- 支付
@@ -275,19 +426,24 @@ export class ApiClient {
   // 已登录时携带身份，使模块灰度规则与实际使用者一致；匿名仍可浏览。
   listResources(params: { q?: string; category?: string; page?: number; page_size?: number } = {}) {
     return this.request<ResourcePage>('/api/v1/resources', {
-      auth: !!this.hooks.getSession(), query: params,
+      auth: !!this.hooks.getSession(),
+      query: params,
     });
   }
 
   getResource(id: string) {
-    return this.request<ResourceDetail>(`/api/v1/resources/${id}`, { auth: !!this.hooks.getSession() });
+    return this.request<ResourceDetail>(`/api/v1/resources/${id}`, {
+      auth: !!this.hooks.getSession(),
+    });
   }
 
   getManagedResource(id: string) {
     return this.request<ManagedResource>(`/api/v1/resources/${id}`);
   }
 
-  listMerchantResources(params: { status?: ResourceStatus; page?: number; page_size?: number } = {}) {
+  listMerchantResources(
+    params: { status?: ResourceStatus; page?: number; page_size?: number } = {},
+  ) {
     return this.request<ManagedResourcePage>('/api/v1/resources/mine', { query: params });
   }
 
@@ -308,15 +464,23 @@ export class ApiClient {
   }
 
   setResourceShelf(id: string, onShelf: boolean) {
-    return this.request<ManagedResource>(`/api/v1/resources/${id}/${onShelf ? 'on-shelf' : 'off-shelf'}`, { method: 'POST' });
+    return this.request<ManagedResource>(
+      `/api/v1/resources/${id}/${onShelf ? 'on-shelf' : 'off-shelf'}`,
+      { method: 'POST' },
+    );
   }
 
-  listResourcesForReview(params: { status?: ResourceStatus; page?: number; page_size?: number } = {}) {
+  listResourcesForReview(
+    params: { status?: ResourceStatus; page?: number; page_size?: number } = {},
+  ) {
     return this.request<ManagedResourcePage>('/api/v1/resources/review-queue', { query: params });
   }
 
   reviewResource(id: string, body: ReviewResourceRequest) {
-    return this.request<ManagedResource>(`/api/v1/resources/${id}/review`, { method: 'POST', body });
+    return this.request<ManagedResource>(`/api/v1/resources/${id}/review`, {
+      method: 'POST',
+      body,
+    });
   }
 
   claimFreeResource(id: string) {
@@ -324,20 +488,31 @@ export class ApiClient {
   }
 
   purchaseResource(id: string, idempotencyKey: string) {
-    return this.request<Order>(`/api/v1/resources/${id}/purchase`, { method: 'POST', idempotencyKey });
+    return this.request<Order>(`/api/v1/resources/${id}/purchase`, {
+      method: 'POST',
+      idempotencyKey,
+    });
   }
 
   listResourceEntitlements(params: { page?: number; page_size?: number } = {}) {
-    return this.request<ResourceEntitlementPage>('/api/v1/resources/entitlements', { query: params });
+    return this.request<ResourceEntitlementPage>('/api/v1/resources/entitlements', {
+      query: params,
+    });
   }
 
   createResourceDownloadTicket(id: string) {
-    return this.request<ResourceDownloadTicket>(`/api/v1/resources/${id}/download-ticket`, { method: 'POST' });
+    return this.request<ResourceDownloadTicket>(`/api/v1/resources/${id}/download-ticket`, {
+      method: 'POST',
+    });
   }
 
   /** 上传原始 File，不读取成字符串；浏览器原生 XHR 提供上传进度。 */
-  async uploadResource(id: string, file: File | NativeFile, onProgress?: (percent: number) => void): Promise<ManagedResource> {
-    let session = this.hooks.getSession();
+  async uploadResource(
+    id: string,
+    file: File | NativeFile,
+    onProgress?: (percent: number) => void,
+  ): Promise<ManagedResource> {
+    const session = this.hooks.getSession();
     if (!session) throw new ApiError(401, { title: '未登录' });
     const send = async (token: string): Promise<Response> => {
       if ('createUploadTask' in file && typeof file.createUploadTask === 'function') {
@@ -348,7 +523,7 @@ export class ApiClient {
           mimeType: file.type || 'application/octet-stream',
           headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
           onProgress: ({ bytesSent, totalBytes }) => {
-            if (totalBytes > 0) onProgress?.(Math.round(bytesSent * 100 / totalBytes));
+            if (totalBytes > 0) onProgress?.(Math.round((bytesSent * 100) / totalBytes));
           },
         });
         const result = await task.uploadAsync();
@@ -358,19 +533,25 @@ export class ApiClient {
       form.append('file', file, file.name);
       const url = this.buildUrl(`/api/v1/resources/${id}/upload`);
       if (typeof XMLHttpRequest === 'undefined') {
-        const response = await fetch(url, { method: 'POST', headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, body: form });
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+          body: form,
+        });
         const text = await response.text();
         return new Response(text, { status: response.status });
       }
       return new Promise<Response>((resolve, reject) => {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', url);
-        xhr.timeout = Number.isFinite(RESOURCE_TRANSFER_TIMEOUT_MS) && RESOURCE_TRANSFER_TIMEOUT_MS > 0
-          ? RESOURCE_TRANSFER_TIMEOUT_MS : 10 * 60 * 1000;
+        xhr.timeout =
+          Number.isFinite(RESOURCE_TRANSFER_TIMEOUT_MS) && RESOURCE_TRANSFER_TIMEOUT_MS > 0
+            ? RESOURCE_TRANSFER_TIMEOUT_MS
+            : 10 * 60 * 1000;
         xhr.setRequestHeader('Authorization', `Bearer ${token}`);
         xhr.setRequestHeader('Accept', 'application/json');
         xhr.upload.onprogress = (event) => {
-          if (event.lengthComputable) onProgress?.(Math.round(event.loaded * 100 / event.total));
+          if (event.lengthComputable) onProgress?.(Math.round((event.loaded * 100) / event.total));
         };
         xhr.onload = () => resolve(new Response(xhr.responseText, { status: xhr.status }));
         xhr.onerror = () => reject(new Error('上传网络中断，请检查连接后重试'));
@@ -380,12 +561,18 @@ export class ApiClient {
     };
     let response = await send(session.accessToken);
     if (response.status === 401) {
-      session = await this.hooks.refresh();
-      if (!session) {
+      const latest = this.hooks.getSession();
+      if (!latest) {
         this.hooks.onSessionChanged?.(null);
         throw new ApiError(401, { title: '登录已过期' });
       }
-      response = await send(session.accessToken);
+      const refreshed =
+        latest.accessToken !== session.accessToken ? latest : await this.hooks.refresh();
+      if (!refreshed) {
+        this.hooks.onSessionChanged?.(null);
+        throw new ApiError(401, { title: '登录已过期' });
+      }
+      response = await send(refreshed.accessToken);
     }
     const payload = safeJson(await response.text());
     if (!response.ok) throw new ApiError(response.status, (payload ?? {}) as Partial<Problem>);
@@ -393,9 +580,19 @@ export class ApiClient {
     return payload as ManagedResource;
   }
 
-  async downloadResourceWithTicket(ticket: ResourceDownloadTicket, filename: string): Promise<void> {
+  async downloadResourceWithTicket(
+    ticket: ResourceDownloadTicket,
+    filename: string,
+  ): Promise<void> {
     const url = this.resourceDownloadUrl(ticket);
-    const safeFilename = filename.replace(/[\\/\u0000-\u001f]/g, '_').slice(0, 200) || 'resource.bin';
+    const safeFilename =
+      [...filename]
+        .map((ch) => {
+          const code = ch.charCodeAt(0);
+          return ch === '\\' || ch === '/' || code <= 0x1f ? '_' : ch;
+        })
+        .join('')
+        .slice(0, 200) || 'resource.bin';
     if (typeof document !== 'undefined') {
       const response = await this.redeemResourceDownload(ticket);
       const blob = await response.blob();
@@ -425,7 +622,10 @@ export class ApiClient {
       headers: { 'X-Download-Ticket': ticket.ticket },
     });
     if (!response.ok) {
-      throw new ApiError(response.status, (safeJson(await response.text()) ?? {}) as Partial<Problem>);
+      throw new ApiError(
+        response.status,
+        (safeJson(await response.text()) ?? {}) as Partial<Problem>,
+      );
     }
     return response;
   }
@@ -433,7 +633,12 @@ export class ApiClient {
   /** 只接受服务器返回的同源静态下载路径；票据保留在 header，不进入 URL。 */
   resourceDownloadUrl(ticket: ResourceDownloadTicket): string {
     const url = new URL(ticket.url, this.baseUrl);
-    if (url.origin !== new URL(this.baseUrl).origin || url.pathname !== '/api/v1/resources/download' || url.search || url.hash) {
+    if (
+      url.origin !== new URL(this.baseUrl).origin ||
+      url.pathname !== '/api/v1/resources/download' ||
+      url.search ||
+      url.hash
+    ) {
       throw new Error('下载地址无效');
     }
     return url.toString();
@@ -473,9 +678,17 @@ export class ApiClient {
 
     let res = await send(session?.accessToken ?? null);
 
-    // access token 过期 → 刷新一次再重试。刷新失败说明会话真的没了，交给调用方登出。
-    if (res.status === 401 && auth && session && retryOn401) {
-      const refreshed = await this.hooks.refresh();
+    // access token 过期 → 刷新一次再重试。
+    // 并发请求同时收到 401 时，另一个请求可能已经完成刷新并更新了会话：
+    // 直接用它的新 token 重试，别再轮换一次（refresh token 单次有效，重复使用会被判重放）。
+    if (res.status === 401 && auth && retryOn401) {
+      const latest = this.hooks.getSession();
+      if (!latest) {
+        this.hooks.onSessionChanged?.(null);
+        throw new ApiError(401, { title: '登录已过期' });
+      }
+      const refreshed =
+        session && latest.accessToken !== session.accessToken ? latest : await this.hooks.refresh();
       if (!refreshed) {
         this.hooks.onSessionChanged?.(null);
         throw new ApiError(401, { title: '登录已过期' });

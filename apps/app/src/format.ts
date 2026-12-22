@@ -1,4 +1,4 @@
-import type { OrderStatus } from './api/client';
+import type { OrderRefundStatus, OrderStatus } from './api/client';
 
 /**
  * 金额一律以「分」为整数在网络上传输（契约里叫 *_cents），只在这里转成展示字符串。
@@ -27,6 +27,46 @@ export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = {
 export function isPayable(status: OrderStatus): boolean {
   return status === 'CREATED' || status === 'PENDING_PAYMENT';
 }
+
+/** 可取消：未支付且未进入终态。 */
+export function isCancellable(status: OrderStatus): boolean {
+  return isPayable(status);
+}
+
+/** 可申请退款：已支付（含已发货），与后端状态机 PAID/SHIPPED → REFUNDING 对齐。 */
+export function isRefundable(status: OrderStatus): boolean {
+  return status === 'PAID' || status === 'SHIPPED';
+}
+
+/** 地址展示：地区为空时不要留多余空格（与后端 fullAddress 的快照规则一致）。 */
+export function formatAddress(region: string, detail: string): string {
+  return region ? `${region} ${detail}` : detail;
+}
+
+/** 商品评分摘要：没有评价时说"暂无评价"，而不是显示容易被误解的 "0.0 分"。 */
+export function formatRatingSummary(avg: number, count: number): string {
+  if (count <= 0) return '暂无评价';
+  return `${avg.toFixed(1)} 分 · ${count} 条评价`;
+}
+
+/** 星级展示（1–5 星，越界夹回区间）。 */
+export function formatStars(rating: number): string {
+  const n = Math.max(0, Math.min(5, Math.round(rating)));
+  return `${'★'.repeat(n)}${'☆'.repeat(5 - n)}`;
+}
+
+/** 默认地址：列表里 is_default 的那条；后端保证有地址时一定有且只有一条。 */
+export function pickDefaultAddress<T extends { is_default: boolean }>(items: T[]): T | null {
+  return items.find((a) => a.is_default) ?? items[0] ?? null;
+}
+
+export const REFUND_STATUS_LABEL: Record<OrderRefundStatus, string> = {
+  REQUESTED: '退款申请中',
+  PROCESSING: '退款处理中',
+  SUCCEEDED: '退款成功',
+  REJECTED: '退款被驳回',
+  FAILED: '退款失败',
+};
 
 /** 后端 mock 回调需要一个 transaction_id，用它按 order_no 派生，保证重复回调可被幂等拦住。 */
 export function mockTransactionId(orderNo: string): string {

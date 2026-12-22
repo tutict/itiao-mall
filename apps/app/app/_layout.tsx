@@ -13,28 +13,30 @@ export default function RootLayout() {
     <SessionProvider>
       <AdminSessionProvider>
         <MerchantSessionProvider>
-        <StatusBar style="dark" />
-        <Stack
-          screenOptions={{
-            headerStyle: { backgroundColor: colors.surface },
-            headerTintColor: colors.primary,
-            headerTitleStyle: { color: colors.text },
-            contentStyle: { backgroundColor: colors.bg },
-          }}
-        >
-          <Stack.Screen name="index" options={{ title: '登录' }} />
-          <Stack.Screen name="products" options={{ title: '商品' }} />
-          <Stack.Screen name="product/[id]" options={{ title: '商品详情' }} />
-          <Stack.Screen name="cart" options={{ title: '购物车' }} />
-          <Stack.Screen name="orders" options={{ title: '我的订单' }} />
-          <Stack.Screen name="order/[id]" options={{ title: '订单详情' }} />
-          <Stack.Screen name="resources" options={{ title: '数字资源库' }} />
-          <Stack.Screen name="resource/[id]" options={{ title: '资源详情' }} />
-          <Stack.Screen name="resource-entitlements" options={{ title: '我的下载' }} />
-          <Stack.Screen name="merchant" options={{ headerShown: false }} />
-          {/* 管理端自己管头部，这里不重复配标题。 */}
-          <Stack.Screen name="admin" options={{ headerShown: false }} />
-        </Stack>
+          <StatusBar style="dark" />
+          <Stack
+            screenOptions={{
+              headerStyle: { backgroundColor: colors.surface },
+              headerTintColor: colors.primary,
+              headerTitleStyle: { color: colors.text },
+              contentStyle: { backgroundColor: colors.bg },
+            }}
+          >
+            <Stack.Screen name="index" options={{ title: '登录' }} />
+            <Stack.Screen name="products" options={{ title: '商品' }} />
+            <Stack.Screen name="product/[id]" options={{ title: '商品详情' }} />
+            <Stack.Screen name="cart" options={{ title: '购物车' }} />
+            <Stack.Screen name="addresses" options={{ title: '收货地址' }} />
+            <Stack.Screen name="orders" options={{ title: '我的订单' }} />
+            <Stack.Screen name="order/[id]" options={{ title: '订单详情' }} />
+            <Stack.Screen name="favorites" options={{ title: '我的收藏' }} />
+            <Stack.Screen name="resources" options={{ title: '数字资源库' }} />
+            <Stack.Screen name="resource/[id]" options={{ title: '资源详情' }} />
+            <Stack.Screen name="resource-entitlements" options={{ title: '我的下载' }} />
+            <Stack.Screen name="merchant" options={{ headerShown: false }} />
+            {/* 管理端自己管头部，这里不重复配标题。 */}
+            <Stack.Screen name="admin" options={{ headerShown: false }} />
+          </Stack>
         </MerchantSessionProvider>
       </AdminSessionProvider>
     </SessionProvider>

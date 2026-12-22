@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable } from 'react-native';
 import type { ModuleAdminList } from '../../src/api/client';
 import { useAdminSession } from '../../src/session';
@@ -40,14 +40,26 @@ export default function AdminModulesScreen() {
     }
   }, [api]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  // 从模块详情页返回时重新拉取，状态/灰度改动立刻反映在列表里。
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
 
   return (
     <Screen>
-      <Row>
-        <Button label="资源审核队列" variant="secondary" onPress={() => router.push('/admin/resources')} />
+      <Row style={{ flexWrap: 'wrap' }}>
+        <Button
+          label="资源审核队列"
+          variant="secondary"
+          onPress={() => router.push('/admin/resources')}
+        />
+        <Button
+          label="退款仲裁"
+          variant="secondary"
+          onPress={() => router.push('/admin/refunds')}
+        />
         <Button label="刷新" variant="secondary" onPress={() => void load()} />
         <Button label="退出登录" variant="secondary" onPress={() => void logout()} />
       </Row>

@@ -1,7 +1,7 @@
 import { router, Stack, usePathname } from 'expo-router';
 import { useEffect } from 'react';
 import { useAdminSession } from '../../src/session';
-import { colors } from '../../src/ui';
+import { colors, Loading } from '../../src/ui';
 
 /**
  * 管理端路由组。
@@ -22,13 +22,16 @@ export default function AdminLayout() {
   // 放进 useEffect 依赖会让重定向每一帧都跑一遍（幂等，但白跑，
   // 而且 biome 的 exhaustive-deps 会报）。pathname 是字符串，同值时引用稳定。
   const pathname = usePathname();
+  const needsRedirect = state.status === 'anonymous' && pathname !== '/admin/login';
 
   useEffect(() => {
-    if (state.status === 'loading') return;
-    if (state.status === 'anonymous' && pathname !== '/admin/login') {
-      router.replace('/admin/login');
-    }
-  }, [state.status, pathname]);
+    if (needsRedirect) router.replace('/admin/login');
+  }, [needsRedirect]);
+
+  // 会话水合完成前不渲染子页面：否则 /admin 子页会在 getSession() 仍为空时
+  // 立刻发请求并永久停在「未登录」错误态（水合完成后也不会自动重拉）。
+  if (state.status === 'loading') return <Loading label="恢复管理会话" />;
+  if (needsRedirect) return <Loading label="正在跳转管理员登录" />;
 
   return (
     <Stack
@@ -43,6 +46,7 @@ export default function AdminLayout() {
       <Stack.Screen name="index" options={{ title: '模块管理' }} />
       <Stack.Screen name="modules/[key]" options={{ title: '模块配置' }} />
       <Stack.Screen name="resources" options={{ title: '数字资源审核' }} />
+      <Stack.Screen name="refunds" options={{ title: '退款仲裁' }} />
     </Stack>
   );
 }
