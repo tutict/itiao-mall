@@ -92,6 +92,24 @@ run() {
   fi
 }
 
+# 硬闸：失败立刻退出，不进入后续任何步骤。
+#
+# 只给「失败后继续跑会破坏数据」的步骤用 —— 目前是隔离环境校验。它之后的
+# 第 8 项会经 verify-perf-gate.sh → perf.sh 对 DATABASE_URL 指向的库执行
+# reset.sql（TRUNCATE ... CASCADE）并灌种子。如果校验失败却只是记一笔，
+# 一次配置错误（忘了设 REDIS_DB / 指到开发库）就会被放大成整库清空。
+run_fatal() {
+  local label="$1"; shift
+  RAN=$((RAN + 1))
+  if "$@"; then
+    printf '\033[32m  ✓ %s\033[0m\n' "$label"
+  else
+    printf '\033[31m  ✗ %s\033[0m\n' "$label"
+    printf '\n\033[31m硬闸失败：后续会重置/写入目标数据库的步骤已全部中止。\033[0m\n' >&2
+    exit 1
+  fi
+}
+
 # 解析 Python 解释器。放在最前面，因为第 1 步就要用它。
 resolve_python() {
   if [ -n "${PYTHON_BIN:-}" ]; then echo "$PYTHON_BIN"; return 0; fi
@@ -128,9 +146,11 @@ run "verify-guards.py --audit" check_mutation_audit
 # 生产库后跑完整门禁"，而第一次破坏就发生在第 8/9/10 项。
 # gate-isolation.sh check 要求：本机回环 + 库名匹配 itiao_gate* + 库内有显式
 # 隔离标记（普通库不会自动被标记）+ Redis 专用逻辑库 + .tmp/gate 隔离存储目录，
-# 并拒绝生产 APP_ENV 与真实 provider。不通过就不进入后续任何一项。
+# 并拒绝生产 APP_ENV 与真实 provider。不通过就不进入后续任何一项 ——
+# 这一条必须用 run_fatal（不是 run）：后续第 8 项会 TRUNCATE 目标库，记完失败
+# 继续跑等于把配置错误放大成数据销毁（2026-12-22 四轴 review S1）。
 step "隔离环境门禁（目标必须是专用可清空库）"
-run "gate-isolation.sh check（隔离环境标记）" bash scripts/gate-isolation.sh check
+run_fatal "gate-isolation.sh check（隔离环境标记）" bash scripts/gate-isolation.sh check
 
 # ---- 2. 格式化与静态检查 ----
 step "gofmt / go vet"
