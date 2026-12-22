@@ -126,7 +126,7 @@ export default function AdminModuleDetailScreen() {
           当前 {detail.rollout_pct}%。
           {enabled ? '模块已全量启用，这个值暂时不参与判定。' : '仅对已登录用户生效，不影响商户。'}
         </Muted>
-        <Row>
+        <Row style={{ flexWrap: 'wrap' }}>
           {[0, 10, 25, 50, 75, 100].map((pct) => (
             <Button
               key={pct}

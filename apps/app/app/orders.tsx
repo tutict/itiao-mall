@@ -1,5 +1,5 @@
-import { router } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable } from 'react-native';
 import type { Order, OrderPage } from '../src/api/client';
 import { formatCents, isPayable, ORDER_STATUS_LABEL } from '../src/format';
@@ -24,6 +24,7 @@ export default function OrdersScreen() {
   const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    if (state.status === 'loading') return;
     if (state.status !== 'authed') {
       setLoading(false);
       return;
@@ -39,10 +40,14 @@ export default function OrdersScreen() {
     }
   }, [api, state.status]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  // 从订单详情支付/取消/确认收货后返回，列表状态要同步刷新。
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load]),
+  );
 
+  if (state.status === 'loading') return <Loading label="恢复会话" />;
   if (state.status !== 'authed') {
     return (
       <Screen>

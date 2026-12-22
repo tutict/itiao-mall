@@ -102,7 +102,9 @@ export default function AdminLoginScreen() {
         />
       </Card>
 
-      <Muted>本地开发种子账号：13700000000（见 tools/loadtest/seed/seed.sql）</Muted>
+      {process.env.NODE_ENV !== 'production' ? (
+        <Muted>本地开发种子账号：13700000000（见 tools/loadtest/seed/seed.sql）</Muted>
+      ) : null}
     </Screen>
   );
 }

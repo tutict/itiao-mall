@@ -5,8 +5,19 @@ import { PAYMENT_PROVIDER } from '../src/config';
 import { useSession } from '../src/session';
 import { Button, Card, colors, ErrorText, Loading, Muted, Screen, Title } from '../src/ui';
 
+type ReturnPath = '/resources' | '/resource-entitlements' | `/resource/${string}`;
+
+/** 只接受站内既有页面作为登录回跳目标，避免把 returnTo 当开放重定向用。 */
+function safeReturnPath(returnTo: string | undefined): ReturnPath | null {
+  if (typeof returnTo !== 'string') return null;
+  if (returnTo === '/resources' || returnTo === '/resource-entitlements') return returnTo;
+  if (/^\/resource\/[0-9a-f-]+$/i.test(returnTo)) return returnTo as ReturnPath;
+  return null;
+}
+
 export default function LoginScreen() {
   const { returnTo } = useLocalSearchParams<{ returnTo?: string }>();
+  const returnPath = safeReturnPath(returnTo);
   const { state, loginWechat, logout } = useSession();
   const [nickname, setNickname] = useState('测试用户');
   const [busy, setBusy] = useState(false);
@@ -26,10 +37,21 @@ export default function LoginScreen() {
           </Muted>
           <Muted>用户 ID：{state.session.user.id}</Muted>
           <Button label="去逛商品" onPress={() => router.replace('/products')} />
-          <Button label="浏览数字资源" variant="secondary" onPress={() => router.push('/resources')} />
-          {typeof returnTo === 'string' && (returnTo === '/resources' || returnTo === '/resource-entitlements' || /^\/resource\/[0-9a-f-]+$/i.test(returnTo))
-            ? <Button label="继续刚才的操作" onPress={() => router.replace(returnTo as '/resources' | '/resource-entitlements' | `/resource/${string}`)} /> : null}
-          {state.session.user.role === 'merchant' ? <Button label="商户资源工作台" variant="secondary" onPress={() => router.push('/merchant')} /> : null}
+          <Button
+            label="浏览数字资源"
+            variant="secondary"
+            onPress={() => router.push('/resources')}
+          />
+          {returnPath ? (
+            <Button label="继续刚才的操作" onPress={() => router.replace(returnPath)} />
+          ) : null}
+          {state.session.user.role === 'merchant' ? (
+            <Button
+              label="商户资源工作台"
+              variant="secondary"
+              onPress={() => router.push('/merchant')}
+            />
+          ) : null}
           <Button label="退出登录" variant="secondary" onPress={() => void logout()} />
         </Card>
       </Screen>
@@ -44,7 +66,7 @@ export default function LoginScreen() {
       // 在 AUTH_PROVIDER=mock 下后端会对任意 code 派生一个**稳定**的测试用户
       // （mock exchanger 对 code 取 sha256 当 openid），所以反复登录拿到的是同一个人。
       await loginWechat(`dev-${Date.now()}`, nickname.trim() || '测试用户');
-      router.replace('/products');
+      router.replace(returnPath ?? '/products');
     } catch (e) {
       setError(e instanceof Error ? e.message : '登录失败');
     } finally {
@@ -83,7 +105,11 @@ export default function LoginScreen() {
           onPress={() => router.push('/admin/login')}
         />
         <Button label="公开资源库" variant="secondary" onPress={() => router.push('/resources')} />
-        <Button label="商户入口" variant="secondary" onPress={() => router.push('/merchant/login')} />
+        <Button
+          label="商户入口"
+          variant="secondary"
+          onPress={() => router.push('/merchant/login')}
+        />
       </Card>
 
       <Muted>

@@ -56,8 +56,14 @@ const _sessionKeysAreDistinct: StringsDiffer<
 // 上面这个常量只服务于类型检查，不能被树摇掉之后又被人当成死代码删掉 ——
 // 所以显式引用一次，让 lint 的未使用告警有处可去。
 void _sessionKeysAreDistinct;
-const _merchantKeyDiffersFromUser: StringsDiffer<(typeof SESSION_KEYS)['merchant'], (typeof SESSION_KEYS)['user']> = true;
-const _merchantKeyDiffersFromAdmin: StringsDiffer<(typeof SESSION_KEYS)['merchant'], (typeof SESSION_KEYS)['admin']> = true;
+const _merchantKeyDiffersFromUser: StringsDiffer<
+  (typeof SESSION_KEYS)['merchant'],
+  (typeof SESSION_KEYS)['user']
+> = true;
+const _merchantKeyDiffersFromAdmin: StringsDiffer<
+  (typeof SESSION_KEYS)['merchant'],
+  (typeof SESSION_KEYS)['admin']
+> = true;
 void _merchantKeyDiffersFromUser;
 void _merchantKeyDiffersFromAdmin;
 

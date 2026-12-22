@@ -8,7 +8,13 @@ import {
   useRef,
   useState,
 } from 'react';
-import { ApiClient, type AuthSession, type MerchantRegisterRequest, type SessionTokens, type User } from './api/client';
+import {
+  ApiClient,
+  type AuthSession,
+  type MerchantRegisterRequest,
+  type SessionTokens,
+  type User,
+} from './api/client';
 import { clearRaw, loadRaw, type SessionKind, saveRaw } from './api/storage';
 import { API_BASE_URL } from './config';
 
@@ -84,22 +90,40 @@ function useSessionCore(kind: SessionKind): SessionCore {
    * 刷新走裸 fetch 而不是走 ApiClient —— 否则 refresh 失败会再触发一次 refresh，
    * 变成无限递归。
    */
-  const refresh = useCallback(async (): Promise<SessionTokens | null> => {
+  // 单飞刷新：refresh token 是一次性轮换凭证，两个并发 401 若各刷一次，
+  // 后到的那次会被后端判为重放并吊销整个 family（用户被登出）。
+  // 这里让同一会话的刷新共享同一个 Promise，只向服务端发一次 POST。
+  const refreshInFlight = useRef<Promise<SessionTokens | null> | null>(null);
+  const refresh = useCallback((): Promise<SessionTokens | null> => {
+    if (refreshInFlight.current) return refreshInFlight.current;
     const current = sessionRef.current;
-    if (!current) return null;
-    try {
-      const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ refresh_token: current.refreshToken }),
-      });
-      if (!res.ok) return null;
-      const next = toSessionTokens((await res.json()) as AuthSession);
-      await applySession(next);
-      return next;
-    } catch {
-      return null;
-    }
+    if (!current) return Promise.resolve(null);
+
+    let run: Promise<SessionTokens | null>;
+    run = (async () => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+          body: JSON.stringify({ refresh_token: current.refreshToken }),
+        });
+        if (!res.ok) return null;
+        const next = toSessionTokens((await res.json()) as AuthSession);
+        const latest = sessionRef.current;
+        if (!latest) return null;
+        // 刷新期间发生登出或重新登录：绝不能把旧会话的结果写回去覆盖新状态。
+        // 新登录已就绪时直接返回它，调用方用新的 access token 重试即可。
+        if (latest.refreshToken !== current.refreshToken) return latest;
+        await applySession(next);
+        return next;
+      } catch {
+        return null;
+      }
+    })().finally(() => {
+      if (refreshInFlight.current === run) refreshInFlight.current = null;
+    });
+    refreshInFlight.current = run;
+    return run;
   }, [applySession]);
 
   const api = useMemo(
@@ -259,22 +283,38 @@ const MerchantSessionContext = createContext<MerchantSessionContextValue | null>
 
 export function MerchantSessionProvider({ children }: { children: ReactNode }) {
   const core = useSessionCore('merchant');
-  const login = useCallback(async (phone: string, password: string) => {
-    const auth = await core.api.loginMerchant(phone, password);
-    const session = toSessionTokens(auth);
-    await core.applySession(session);
-    return session;
-  }, [core]);
-  const register = useCallback(async (body: MerchantRegisterRequest) => {
-    const auth = await core.api.registerMerchant(body);
-    const session = toSessionTokens(auth);
-    await core.applySession(session);
-    return session;
-  }, [core]);
-  const value = useMemo<MerchantSessionContextValue>(() => ({
-    state: core.state, merchant: core.user, api: core.api, login, register, logout: core.logout,
-  }), [core, login, register]);
-  return <MerchantSessionContext.Provider value={value}>{children}</MerchantSessionContext.Provider>;
+  const login = useCallback(
+    async (phone: string, password: string) => {
+      const auth = await core.api.loginMerchant(phone, password);
+      const session = toSessionTokens(auth);
+      await core.applySession(session);
+      return session;
+    },
+    [core],
+  );
+  const register = useCallback(
+    async (body: MerchantRegisterRequest) => {
+      const auth = await core.api.registerMerchant(body);
+      const session = toSessionTokens(auth);
+      await core.applySession(session);
+      return session;
+    },
+    [core],
+  );
+  const value = useMemo<MerchantSessionContextValue>(
+    () => ({
+      state: core.state,
+      merchant: core.user,
+      api: core.api,
+      login,
+      register,
+      logout: core.logout,
+    }),
+    [core, login, register],
+  );
+  return (
+    <MerchantSessionContext.Provider value={value}>{children}</MerchantSessionContext.Provider>
+  );
 }
 
 export function useMerchantSession(): MerchantSessionContextValue {
