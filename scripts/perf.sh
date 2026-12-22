@@ -55,15 +55,27 @@ mkdir -p "$RESULTS_DIR" tools/loadtest/baselines
 # 只删限流前缀下的键，**不 FLUSHDB**：refresh token 等其它状态与"数字可比"无关，
 # 顺手清掉只会让正在跑的会话莫名掉线。前缀与 main.go 的 `"rl:"+AppEnv` 一致。
 RATE_LIMIT_KEY_PATTERN="${RATE_LIMIT_KEY_PATTERN:-rl:*}"
+# 隔离门禁把 API 指到专用 Redis DB（REDIS_DB）时，清限流键也必须清同一个 DB ——
+# 否则上一轮残留的计数仍在，而清理打印"已清 0 个"看起来一切正常。
+RATE_LIMIT_REDIS_DB="${RATE_LIMIT_REDIS_DB:-${REDIS_DB:-0}}"
 reset_rate_limit_keys() {
   local keys
-  keys="$(docker exec -i itiao-redis redis-cli --scan --pattern "$RATE_LIMIT_KEY_PATTERN" 2>/dev/null | tr -d '\r')"
+  keys="$(docker exec -i itiao-redis redis-cli -n "$RATE_LIMIT_REDIS_DB" --scan --pattern "$RATE_LIMIT_KEY_PATTERN" 2>/dev/null | tr -d '\r')"
   if [ -z "$keys" ]; then
     return 0
   fi
-  # 一次 DEL 带上所有键（键数很少，几十一百个量级）；xargs 会在参数过长时自动分批。
-  printf '%s\n' "$keys" | xargs docker exec -i itiao-redis redis-cli DEL >/dev/null
-  printf '   已清掉 %d 个限流计数键（%s）\n' "$(printf '%s\n' "$keys" | wc -l)" "$RATE_LIMIT_KEY_PATTERN"
+  # 逐个 DEL：本机 Windows 下 xargs 传很大的环境块会 `environment is too large for exec`，
+  # 键数只有几十上百个，逐条执行更稳（与 check-all.sh 的清理函数同一写法）。
+  local k deleted=0
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    # ★ stdin 必须重定向到 /dev/null：`docker exec -i` 会读走 while 的 here-string，
+    # 实测只有第 1 个键被删掉，其余计数残留到冒烟/正式场景里变成 429。
+    if [ "$(docker exec -i itiao-redis redis-cli -n "$RATE_LIMIT_REDIS_DB" DEL "$k" </dev/null 2>/dev/null | tr -d '\r')" = "1" ]; then
+      deleted=$((deleted + 1))
+    fi
+  done <<< "$keys"
+  printf '   已清掉 %d 个限流计数键（%s db=%s）\n' "$deleted" "$RATE_LIMIT_KEY_PATTERN" "$RATE_LIMIT_REDIS_DB"
 }
 
 # ---------------------------------------------------------------- 1. 依赖
@@ -96,11 +108,25 @@ if ! curl -fsS "$BASE_URL/healthz" >/dev/null 2>&1; then
 fi
 echo "   $BASE_URL/healthz 正常"
 
+# 重置脚本不能写死 itiao 库：隔离门禁下 DATABASE_URL 指向 itiao_gate，
+# 而 perf.sh 原来 `psql -d itiao` 会把**开发库**重置成种子 —— 测试写着"隔离"，
+# 实际却打掉了非目标库的数据。优先 LOADTEST_PG_DB，其次从 DATABASE_URL 取库名。
+pg_db_from_url() {
+  local u="${1:-}"
+  [ -n "$u" ] || return 0
+  u="${u%%\?*}"
+  printf '%s' "${u##*/}"
+}
+PG_CONTAINER="${LOADTEST_PG_CONTAINER:-itiao-pg}"
+PG_DB="${LOADTEST_PG_DB:-$(pg_db_from_url "${DATABASE_URL:-}")}"
+PG_DB="${PG_DB:-itiao}"
+
 # ---------------------------------------------------------------- 3. 数据
 if [ "$RESET" = "1" ]; then
   echo "== 3/5 重置数据（保证每次跑的数字可比）=="
-  docker exec -i itiao-pg psql -U itiao -d itiao -q -v ON_ERROR_STOP=1 < tools/loadtest/seed/reset.sql
-  docker exec -i itiao-pg psql -U itiao -d itiao -q -v ON_ERROR_STOP=1 < tools/loadtest/seed/seed.sql
+  echo "   目标容器 $PG_CONTAINER 数据库 $PG_DB"
+  docker exec -i "$PG_CONTAINER" psql -U itiao -d "$PG_DB" -q -v ON_ERROR_STOP=1 < tools/loadtest/seed/reset.sql
+  docker exec -i "$PG_CONTAINER" psql -U itiao -d "$PG_DB" -q -v ON_ERROR_STOP=1 < tools/loadtest/seed/seed.sql
   reset_rate_limit_keys
   echo "   已清空并重新灌入固定种子"
 else

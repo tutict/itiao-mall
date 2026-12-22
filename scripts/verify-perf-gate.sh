@@ -187,6 +187,11 @@ start_probe() {
   # 继承而不是自己解析：门禁（check-all.sh）本来就是带着 DATABASE_URL 调进来的，
   # 让它传下去，比在这里再猜一遍环境更可靠。
   #
+  # ★ 这两个必须用独立的 PROBE_* 变量、绝不能写成 `${RATE_LIMIT_MAX:-1000000}`：
+  #   隔离门禁（gate-isolation.sh）导出的是贴近开发的 120 / 10，继承下来会让劣化版
+  #   实例在冒烟里大面积 429 —— 于是"注入后报红"和"还原后转绿"测的都是限流器，
+  #   与延迟注入无关（实测还原后 22% 请求失败、checks 红）。
+  #
   # RATE_LIMIT_MAX / RATE_LIMIT_AUTH_MAX 是**压测专用**的高阈值，理由：
   #
   #   load.js 的 browse() 是匿名的（不带 token），所以全部读请求共用一个 IP 桶；
@@ -203,7 +208,7 @@ start_probe() {
     APP_ENV=dev HTTP_ADDR=":${PROBE_PORT}" LOG_LEVEL=warn \
     DATABASE_URL="${DATABASE_URL:-postgres://itiao:itiao@localhost:5432/itiao?sslmode=disable}" \
     REDIS_ADDR="${REDIS_ADDR:-localhost:6379}" AUTH_PROVIDER=mock PAYMENT_PROVIDER=mock \
-    RATE_LIMIT_MAX="${RATE_LIMIT_MAX:-1000000}" RATE_LIMIT_AUTH_MAX="${RATE_LIMIT_AUTH_MAX:-1000000}" \
+    RATE_LIMIT_MAX="${PROBE_RATE_LIMIT_MAX:-1000000}" RATE_LIMIT_AUTH_MAX="${PROBE_RATE_LIMIT_AUTH_MAX:-1000000}" \
     JWT_SECRET=dev-only-secret-please-change \
     nohup "./bin/$1" serve >"../../$LOGDIR/probe-api.log" 2>&1 &
     disown || true

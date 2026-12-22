@@ -1,8 +1,17 @@
 # 生产上线准备阶段
 
-更新：2026-11-18。当前资源站与模块化实现进入候选验证阶段；下一阶段以真实身份、收款、退款、恢复和运维验收为主。社区/短视频业务、多附件与资源版本管理不纳入本阶段。
+更新：2026-12-22。隔离环境全量门禁首次 12/12 通过（含活服务 4 项）；下一阶段以真实身份/收款（P0-5）、恢复演练、监控告警与 S3 兼容 Storage 为主。
 
-## 本轮修复与验证边界
+## 2026-12-22 隔离环境全量门禁结果（当前状态）
+
+- 入口：`bash scripts/gate-isolation.sh run`（重建 `itiao_gate`、校验隔离标记/env、构建、迁移、`expo export`、起服务、跑 `check-all.sh`、写证据、结束停服务）。
+- 证据：`.workbuddy/gate-evidence/20261222-161430/`（`evidence.json`、`summary.md`、`check-all.log` 等）；候选 commit `afe3de7f12d31dd28a1df97b34c9b0b0ddfc1e23` + 未提交改动 82 个文件（工作树摘要 `33ea740d…`）；隔离库 `itiao_gate@localhost:25432`、Redis DB 15、`APP_ENV=dev`、迁移版本 8；耗时 1939.8s；退出码 0。
+- **`check-all.sh` 12/12 通过**：隔离环境门禁；gofmt/go vet；生成物漂移；Go 测试 **PASS=758 / SKIP=0**；压测比对单测；`verify-guards.py` 100 条变异（M1–M100）全部被指定测试抓住 + audit 残留自检通过；govulncheck 0 条可达漏洞；`verify-perf-gate.sh`（25ms 注入 → 门禁报红：总 p95 27.38ms vs 基线 3.57ms；还原 → 转绿）；`security-probe.mjs` **80 PASS / 0 FAIL / 0 SKIP**；`acceptance-app.mjs` **28/28**；`module-smoke.mjs` **13/13**。
+- **浏览器 UI 业务实测**：`computer use` 独立桌面用于打开页面与截图（`openAppUrl`/`get_app_state`/`get_snapshot`；视觉动作 advisor 本轮 `ADVISOR_INFERENCE_EXHAUSTED` 不可用），交互回归用 raw CDP 脚本 `.tmp/ui-business-test.mjs` 跑通 **24/24、21 张截图**（`.tmp/cu-shots/`）：用户登录→商品列表/详情→加购→无地址拦截→地址簿新增→结算→mock 支付→我的订单→收藏/取消→商户登录/发货→确认收货→评价回显→管理端模块/退款页→桌面 1280×800 无横向溢出。
+- 本轮顺带修复：`perf.sh`/`check-all.sh` 清限流键的 `while read` + `docker exec -i` 丢键（只有第 1 个键被删）、`verify-perf-gate.sh` probe 继承 120/10 限流导致 429 假红、`acceptance-app.mjs` 写死「1 条评价」、M25 因 `Count=0` 短路未被证明（跨租户测试补 B 自有商品断言）、`security-probe.mjs` 撒谎 Content-Length 断连判定不稳定、`gate-isolation.sh` 退出清理变量作用域与证据解析。
+- 仍待完成（P0-6 剩余）：真实微信登录/支付 provider（`PAYMENT_PROVIDER=wechat` 未实现，当前生产模式无法启动）；独立目标的 DB+文件恢复演练；监控告警真实触发/恢复；S3 兼容 `Storage` 适配器（多实例前提）；真实 ClamAV 实机样本演练。另发现：种子数据下 `resources` 模块为 DISABLED，`GET /api/v1/resources/mine` 被 moduleGate 回 404，商户工作台首屏显示红字「资源不存在」——符合模块开关契约但 UX 待优化（未改，待拍板）。
+
+## 历史修复与验证边界（2026-11-18，已被上节取代）
 
 - 随机未知或格式无效的下载票据不创建持久审计；已签发票据的拒绝按票据哈希去重，保留可关联用户和资源的记录。
 - 文件写入之前校验商户审核状态、资源归属和可上传状态；事务中的条件更新仍负责处理并发变化，失败时清理本次上传对象。

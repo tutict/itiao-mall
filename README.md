@@ -158,18 +158,28 @@ node --test apps/app/src/api/client.resources.test.mjs tools/loadtest/scripts/co
 bash scripts/gen.sh
 ```
 
-完整守门入口为 `scripts/check-all.sh`，共 11 项，覆盖变异残留、格式与静态检查、生成物漂移、Go 测试、压测比对单测、变异验证、依赖漏洞、性能门禁验证、安全探针、用户端验收和模块冒烟。仓库目前以本地脚本执行这些检查。
+完整守门入口为 `scripts/check-all.sh`，共 12 项，覆盖**隔离环境门禁**、变异残留、格式与静态检查、生成物漂移、Go 测试、压测比对单测、变异验证、依赖漏洞、性能门禁验证、安全探针、用户端验收和模块冒烟。仓库目前以本地脚本执行这些检查。
 
 ```bash
-# 先为测试准备已迁移的隔离数据库，连接配置须与实际端口一致
-export DATABASE_URL='postgres://itiao:itiao@localhost:5432/itiao?sslmode=disable'
-bash scripts/check-all.sh --quick
+# 推荐：一键准备隔离库、校验隔离环境、起服务、跑全量门禁并写证据（结束自动停服务）
+bash scripts/gate-isolation.sh run
+bash scripts/gate-isolation.sh run --quick   # 跳过需活服务的 4 项
 
-# 完整验收还需 API、静态 Web 预览、测试夹具、k6 与浏览器
+# 单独校验当前环境是否可作门禁目标；单独重建隔离库 itiao_gate
+bash scripts/gate-isolation.sh check
+bash scripts/gate-isolation.sh provision
+
+# 手动跑（先设隔离环境变量）
+export DATABASE_URL='postgres://itiao:itiao@localhost:25432/itiao_gate?sslmode=disable'
+export REDIS_ADDR='localhost:6379' REDIS_DB=15 APP_ENV=dev AUTH_PROVIDER=mock PAYMENT_PROVIDER=mock
+export RESOURCE_STORAGE_ROOT='.tmp/gate-resources/manual'
+bash scripts/check-all.sh --quick
 bash scripts/check-all.sh
 ```
 
-`--quick` 跳过 4 项活服务检查，仍要求数据库集成测试执行。Go 测试必须满足数量下限且 `SKIP=0`，不能只依据退出码判定完整通过。性能脚本会重置并填充测试数据库，完整门禁只能针对可清空的隔离环境运行。
+**隔离环境门禁（P0-6）**：`check-all.sh` 会先拒绝开发库/非回环数据库/非专用 Redis 逻辑库（必须 `REDIS_DB=15`）/非 `.tmp/gate*` 存储目录，并检查目标库带 `gate_meta.environment.kind='isolated-gate'` 标记；`provision` 只允许重建 `itiao_gate*` 库。`gate-isolation.sh run` 把迁移版本、check-all 退出码、Go 测试信号、探针、验收与模块冒烟结果写成 `.workbuddy/gate-evidence/<时间戳>/{evidence.json,summary.md,*.log}`。`check-all.sh` 在安全探针与模块冒烟之间会清理 `rl:*` 限流键（探针末尾故意把 admin 登录打到 429）。
+
+`--quick` 跳过 4 项活服务检查（性能门禁验证、安全探针、用户端验收、模块冒烟），仍要求数据库集成测试执行。Go 测试必须满足数量下限且 `SKIP=0`，不能只依据退出码判定完整通过。性能脚本会重置并填充测试数据库（默认目标库取自 `DATABASE_URL`，可用 `LOADTEST_PG_DB` 覆盖），完整门禁只能针对可清空的隔离环境运行。压测场景含评价/收藏打点：冒烟覆盖收藏幂等/列表/详情状态、商户发货→确认收货→评价→聚合评分；负载新增 `review_read`（匿名读评价 15/s）与 `favorite_write`（登录用户收藏/列表/取消 5/s）。
 
 ### 两层性能判据
 
@@ -188,13 +198,14 @@ bash scripts/verify-perf-gate.sh              # 注入延迟，验证门禁能�
 
 ### 最近记录的验证结果
 
-以下为 [2026-11-18 验证记录](docs/production-readiness.md)，并非当前检出的重新验收结果：
+以下为 [2026-12-22 隔离环境全量门禁记录](docs/production-readiness.md)（`.workbuddy/gate-evidence/20261222-161430/`）：
 
-- Go 测试 `610 PASS / 59 SKIP / 0 FAIL`；59 个数据库依赖用例未执行。
-- `go vet`、`gofmt`、App 类型检查通过；资源客户端与压测比对测试 `20/20`。
-- Web 静态导出成功，17 个路由；11 个重新生成文件的 SHA-256 无漂移。
-- 81 条变异定位自检通过；M35 / M72 实际施加后被指定测试捕获。
-- 当轮 Docker Linux 引擎不可用，完整门禁、真实 ClamAV、数据库集成、资源端到端、备份恢复与性能验收尚未完成。
+- **`scripts/check-all.sh` 12/12 通过**（隔离环境 `itiao_gate`、Redis DB 15、迁移版本 8，耗时 1939.8s）。
+- Go 测试 `PASS=758 / SKIP=0 / FAIL=0`；变异体 M1–M100 全部被指定测试抓住，audit 残留自检通过。
+- `verify-perf-gate.sh` 注入 25ms 后报红（总 p95 27.38ms vs 基线 3.57ms），还原后转绿；`govulncheck` 0 条可达漏洞。
+- 活服务项：`security-probe.mjs` `80 PASS / 0 FAIL / 0 SKIP`；`acceptance-app.mjs` `28/28`；`module-smoke.mjs` `13/13`。
+- 浏览器 UI 业务实测（computer use 独立桌面截图 + raw CDP 交互）`24/24`、21 张截图；桌面 1280×800 无横向溢出。
+- 仍待完成：真实微信支付/登录 provider、恢复演练、监控告警、S3 兼容 Storage 与真实 ClamAV 样本演练；详见 [生产上线准备阶段](docs/production-readiness.md)。
 
 更早的测试计数和性能数字保存在 [历史项目全景](docs/project-overview.md)，不能替代当前候选版本的完整验收。
 
@@ -218,6 +229,7 @@ TypeScript 7 用于应用类型检查；代码生成工具通过 npm 别名 `typ
 | [模块化设计](docs/modules.md) | 注册表、模块配置、可见性规则与扩展方法 |
 | [生产上线准备](docs/production-readiness.md) | 最近验证记录、真实渠道接入与发布验收清单 |
 | [历史项目全景](docs/project-overview.md) | 截至 2026-10-23 的项目时间线、规模与实测记录 |
+| [下一步方向建议](docs/next-direction.md) | 对标开源商城标杆的差距诊断与 P0–P3 路线（2026-12-22） |
 | [守卫方法论](docs/guard-methodology.md) | 验证边界、变异测试与防止无效通过 |
 | [安全加固](docs/security-hardening.md) | 认证、权限、支付、请求限制与安全响应头 |
 | [安全测试报告](docs/security-test-report.md) | 活服务攻击面探针与历史结果 |

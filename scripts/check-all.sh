@@ -67,7 +67,7 @@ MIN_GO_TESTS="${MIN_GO_TESTS:-380}"
 FAILED=()
 STEP=0
 RAN=0
-TOTAL_STEPS=11
+TOTAL_STEPS=12
 QUICK_SKIP_REASON="（--quick 已跳过）"
 
 step() {
@@ -120,6 +120,17 @@ check_mutation_audit() {
   "$py" -u scripts/verify-guards.py --audit
 }
 run "verify-guards.py --audit" check_mutation_audit
+
+# ---- 1b. 隔离环境门禁（P0-6）----
+#
+# 后面多步会**重置/写入数据库**：Go 集成测试、压测（reset+seed）、安全探针、
+# 模块冒烟、端到端验收。以前没有任何东西阻止"顺手把 DATABASE_URL 指到开发库/
+# 生产库后跑完整门禁"，而第一次破坏就发生在第 8/9/10 项。
+# gate-isolation.sh check 要求：本机回环 + 库名匹配 itiao_gate* + 库内有显式
+# 隔离标记（普通库不会自动被标记）+ Redis 专用逻辑库 + .tmp/gate 隔离存储目录，
+# 并拒绝生产 APP_ENV 与真实 provider。不通过就不进入后续任何一项。
+step "隔离环境门禁（目标必须是专用可清空库）"
+run "gate-isolation.sh check（隔离环境标记）" bash scripts/gate-isolation.sh check
 
 # ---- 2. 格式化与静态检查 ----
 step "gofmt / go vet"
@@ -384,7 +395,36 @@ else
   run "security-probe.mjs（SKIP=0）" check_probe
 fi
 
-# ---- 10. 端到端验收 ----
+# ---- 10b. 清掉安全探针留下的限流计数 ----
+#
+# security-probe 的最后一段**故意**把 admin 登录入口打到 429（这是它验证限流器
+# 有牙的证据）。但 429 窗口是 60s，紧接着的 module-smoke 需要 admin 登录 ——
+# 不清的话门禁会因为上一步的合法输出而红，root cause 与"模块坏了"长得一样。
+# 只清限流前缀键，且清的是当前门禁使用的 Redis 逻辑库（隔离环境为 DB 15）。
+clear_rate_limit_keys() {
+  local db="${REDIS_DB:-0}" container="${GATE_REDIS_CONTAINER:-itiao-redis}"
+  local keys
+  keys="$(docker exec -i "$container" redis-cli -n "$db" --scan --pattern 'rl:*' 2>/dev/null | tr -d '\r' || true)"
+  [ -n "$keys" ] || { echo "  已清理探针遗留的限流计数（Redis DB $db，0 个）"; return 0; }
+  local k deleted=0
+  while IFS= read -r k; do
+    [ -n "$k" ] || continue
+    # ★ stdin 必须指到 /dev/null：`docker exec -i` 会读走 while 的 here-string，
+    # 第一轮之后剩下的键全部丢掉 —— 实测只删掉第 1 个键，其余留在库里，
+    # 紧接着的 module-smoke 因 admin 登录限流 429 而红（看着像模块坏了）。
+    if [ "$(docker exec -i "$container" redis-cli -n "$db" DEL "$k" </dev/null 2>/dev/null | tr -d '\r')" = "1" ]; then
+      deleted=$((deleted + 1))
+    fi
+  done <<< "$keys"
+  echo "  已清理探针遗留的限流计数（Redis DB $db，$deleted 个）"
+}
+if [ "$QUICK" = "1" ]; then
+  : # 探针未跑，无需清理
+else
+  clear_rate_limit_keys
+fi
+
+# ---- 11. 端到端验收 ----
 step "用户端端到端验收"
 if [ "$QUICK" = "1" ]; then
   echo "  $QUICK_SKIP_REASON"

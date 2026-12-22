@@ -419,11 +419,19 @@ setup_db() {
 
   # 人给的 DATABASE_URL 只在与容器一致时才采纳。不一致时**以容器为准**并说明
   # —— 让它继续错下去只会得到一句误导性的"数据库连接失败"。
+  # 端口一致时保留用户给的**库名**（隔离门禁会用 itiao_gate 等专用库）：
+  # 以前这里不论如何都 export 硬编码 /itiao 的 derived，结果"明确指向隔离库"
+  # 会被静默改回开发库 —— 门禁写的迁移和重置就落到了另一个库上。
+  local db_name="itiao"
   local derived="postgres://itiao:itiao@localhost:${pg_port}/itiao?sslmode=disable"
   if [ -z "${DATABASE_URL:-}" ]; then
     info "你未设 DATABASE_URL —— 采用容器映射（:$pg_port）"
   elif printf '%s' "$DATABASE_URL" | grep -q ":${pg_port}\(\$\|/\|@\)"; then
     ok "DATABASE_URL 与容器映射一致（:$pg_port）"
+    derived="$DATABASE_URL"
+    local supplied_db="${DATABASE_URL%%\?*}"
+    supplied_db="${supplied_db##*/}"
+    [ -n "$supplied_db" ] && db_name="$supplied_db"
   else
     warn "你给的 DATABASE_URL 与容器实际映射不一致 —— 本脚本以容器为准"
     info "你的：$DATABASE_URL"
@@ -444,8 +452,10 @@ setup_db() {
   ok "迁移已前滚到最新"
 
   # 数据状态。**只报告不动手** —— 开发库是你的，不该被脚本清掉。
+  local db_name="${DATABASE_URL%%\?*}"
+  db_name="${db_name##*/}"
   local counts
-  counts="$(docker exec -i itiao-pg psql -U itiao -d itiao -tAc \
+  counts="$(docker exec -i itiao-pg psql -U itiao -d "$db_name" -tAc \
     "select 'users='||count(*) from users union all select 'products='||count(*) from products union all select 'merchant_profiles='||count(*) from merchant_profiles;" 2>/dev/null | tr -d '\r')"
   if [ -z "$counts" ]; then
     fail "查不到数据统计 —— 迁移那步可能没真落到这个库"
@@ -456,7 +466,7 @@ setup_db() {
     # 之后 mock 登录/探针的结果会变得难解释 —— 值得提醒但不该阻断。
     if [ -n "$users" ] && [ "$users" -gt 50 ]; then
       warn "users 表有 $users 行（种子只有 3）—— 跑过集成测试且没清库"
-      info "要干净数据：docker exec -i itiao-pg psql -U itiao -d itiao < tools/loadtest/seed/reset.sql 然后 seed.sql"
+      info "要干净数据：docker exec -i itiao-pg psql -U itiao -d ${db_name} < tools/loadtest/seed/reset.sql 然后 seed.sql"
     fi
   fi
   return 0
