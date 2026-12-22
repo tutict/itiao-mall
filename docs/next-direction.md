@@ -1,7 +1,7 @@
 # 下一步方向建议（2026-12-22）
 
 > 本文回答一个问题：**参考开源商城标杆，itiao-mall 下一阶段该往哪走、先做什么、不做什么。**
-> 现状口径来自 2026-12-22 检出的代码、`README.md`、`docs/production-readiness.md`、OpenAPI 契约与迁移 0001–0005。
+> 现状口径来自 2026-12-22 检出的代码、`README.md`、`docs/production-readiness.md`、OpenAPI 契约与迁移 0001–0008。§4 的差距诊断为当日 M0 落地**前**的初始盘点，落地情况以各单元格「现状」与 §10 为准。
 > 标杆信息检索于 2026-12-22，来源见文末。
 > 本文不改写 `production-readiness.md` 既定的上线验收顺序；它补的是「与上线并行可做的非资质依赖项」以及「上线之后往哪走」。
 
@@ -16,7 +16,7 @@
 | 判断 | 依据 |
 | --- | --- |
 | 定位：**多商户平台 + 数字资源**，不是营销驱动型单店商城 | 已有 user/merchant/admin 三角色、商户入驻审核、数字资源全链路、可插拔模块地基；这是差异化，不放弃 |
-| 先补「交易与经营闭环」，后补「流量玩法」 | 订单 `SHIPPED/COMPLETED/REFUNDING/REFUNDED` 四个状态目前**没有任何业务写入路径**；商户端只有资源工作台；此时做秒杀/拼团/分销是把流量引到半截链路上 |
+| 先补「交易与经营闭环」，后补「流量玩法」 | 订单履约/退款/商户端 MVP/用户基础面（P0-1~P0-4、P0-7）已于 2026-12-22 落地（§10）；但真实渠道、结算、搜索与营销仍是空白，此时做秒杀/拼团/分销是把流量引到未打磨的链路上 |
 | 支付资质未到不构成停摆 | 状态机收口、商户端、退款流程（沙箱 provider）、地址/评价、搜索都能先做；真实渠道只占 P0 的一个格子 |
 | 不加架构，只理边界 | 现单进程实测读接口 ≈10k req/s（`docs/capacity-probe.md`）；pprof 已定位到限流 Redis 往返，不是架构瓶颈 |
 | 内容模块（community/video）后置但保留 | 模块注册表 + 开关 + 灰度地基已落地；先让 `resources` 跑通，再让 `community` 有一条最短闭环，`video` 再后置 |
@@ -35,14 +35,16 @@
 
 ## 4. 差距诊断（对照本项目现状）
 
+> 以下「现状」列为 2026-12-22 M0 落地**后**的更新；阶段标签保留原始优先级。
+
 | 域 | 标杆共性 | 本项目现状 | 差距 |
 | --- | --- | --- | --- |
-| 订单流转 | 支付→发货→收货→完成/售后，状态集中管理 | 7 态状态机已定义，但 `SHIPPED/COMPLETED/REFUNDING/REFUNDED` **无写入路径**；回调/取消各写手写 SQL | **P0** |
-| 履约与拆单 | 多商户按商户拆单/分履约、物流单号 | 单订单无商户维度履约；无发货接口/页面 | **P0** |
-| 支付与退款 | 真实支付、回调核对、退款闭环、幂等 | `PAYMENT_PROVIDER=mock`；真实微信支付与退款申请/审核/通知未实现；生产模式当前无法启动 | **P0**（真实渠道等资质） |
-| 商户经营面 | 商品/订单/发货/售后/财务工作台 | 后端有商户商品管理与审核；前端 `/merchant` 只有资源工作台；无商户订单/发货/售后接口与页面 | **P0** |
-| 用户基础面 | 地址簿、评价、收藏、物流、意见反馈 | 只有登录/商品/购物车/下单/模拟支付/订单查看；无地址、评价、收藏、物流展示、售后申请 | **P0/P1** |
-| 售后/纠纷 | 退款申请→审核→退款→撤权，评价可申诉 | 无退款申请表、无退款申请接口；`REFUNDED` 触发器已会撤销资源下载权益 | **P0** |
+| 订单流转 | 支付→发货→收货→完成/售后，状态集中管理 | ✅ 7 态状态机 + `domain/order.go` 的 `allowedTransitions`；`TransitionOrder`（带 `from_status` 的 CAS）是唯一状态写入口，回调 / 取消 / 发货 / 确认收货 / 退款 / 超时关单全部走它 | 仅余「状态机规则表全量数据驱动」的收尾，不再阻塞 |
+| 履约与拆单 | 多商户按商户拆单/分履约、物流单号 | 一单一商户（`orders.merchant_id`）+ 物流快照已落地；`POST /merchant/orders/{id}/ship` 与用户 `cancel`/`confirm` 可用；无多商户拆单、多包裹/部分发货；物流单号手工填写 | **P1**（拆单粒度待拍板） |
+| 支付与退款 | 真实支付、回调核对、退款闭环、幂等 | `PAYMENT_PROVIDER=mock`；真实微信登录/支付与渠道退款未实现（生产模式当前无法启动）；退款申请→商户/平台裁决→驳回恢复→成功撤权已落地（沙箱渠道，P0-4 ✅） | **P0**（真实渠道等资质） |
+| 商户经营面 | 商品/订单/发货/售后/财务工作台 | 后端有商户商品管理与审核；`/merchant` 已有资源工作台、订单列表/详情、发货、退款审核；缺实物商品工作台、店铺与财务 | **P0/P1** |
+| 用户基础面 | 地址簿、评价、收藏、物流、意见反馈 | 地址簿、评价、收藏、订单取消/售后申请、订单物流展示均已落地（P0-7 ✅）；缺物流轨迹自动查询与意见反馈 | **P1** |
+| 售后/纠纷 | 退款申请→审核→退款→撤权，评价可申诉 | 迁移 0006 `order_refunds` + 用户/商户/平台接口与页面已落地；`REFUNDED` 触发器撤销资源下载权益；缺评价申诉/举报、部分退款与仲裁记录 | **P1** |
 | 营销与计价 | 优惠券、满减、限时折扣，订单落优惠快照 | 无优惠券/活动表；订单项已快照 `title/unit_price/qty`，无优惠明细字段 | **P1** |
 | 商品体系 | 类目/品牌/属性/多规格/SKU、库存流水 | `products` 有 `category`、`skus` 有规格字段；无品牌/属性/类目表、无库存流水、无图片管理确认 | **P1** |
 | 搜索与发现 | 全文检索、筛选排序、推荐位 | PG 仅 `lower(title)` 索引；无搜索端点/推荐位 | **P1**（PG 起步，不先上 ES） |
@@ -131,7 +133,7 @@ M4（P3）         按数据触发规模化
 3. **资金结算**：是否做平台代收 + 周期结算？佣金规则按商户还是按类目？这决定 P2-1 的合规模板与账本设计。
 4. **差异化优先级**：先做实物履约（地址/物流/退款）还是数字资源版本化/license？两者可并行但资源有限时需排先后。
 5. **`community` 进入 P1 还是 P2**：取决于是否有内容供给与审核运营人手。
-6. **沿用四条旧待拍板**（订单状态机收归、压测限流放宽、限流对 p99 的影响、Web token 存储方式）——P0-1 会直接处理第一条。
+6. **沿用四条旧待拍板**（订单状态机收归、压测限流放宽、限流对 p99 的影响、Web token 存储方式）——订单状态机收归已随 P0-1 落地（`TransitionOrder` 单一 CAS 写入口）；**其余三条仍待拍板**：压测 / 生产限流是否放宽、限流对 p99 的影响是否在 SLO 预算内、Web 端 token 继续存 `localStorage` 还是改 BFF / httpOnly Cookie。
 
 ## 9. 参考来源（检索于 2026-12-22）
 
@@ -154,13 +156,13 @@ M4（P3）         按数据触发规模化
 | P0-3 商户端 MVP（`/merchant`） | ✅ | 后端 `GET /api/v1/merchant/orders`、`GET /merchant/orders/{id}`、`POST /merchant/orders/{id}/ship`、`GET /merchant/refunds`、`POST /merchant/refunds/{id}/review`；前端 `app/merchant/{orders,order/[id],refunds}.tsx`，工作台加入口 |
 | P0-4 退款售后闭环 | ✅（沙箱渠道） | 迁移 0006 `order_refunds`（部分唯一索引保证同一订单仅一张进行中退款单）+ `domain/refund.go` 状态机；`payment.Provider` 增加 `Refund`，Mock 以 `refund_no` 幂等返回；用户申请/查询、商户/平台裁决、驳回或渠道失败回退 `resume_status`、成功后 `REFUNDING→REFUNDED` 同事务触发撤权；平台 `GET /api/v1/admin/refunds`、`POST /api/v1/admin/refunds/{id}/review` 与 `admin/refunds.tsx` |
 | P0-5 真实渠道适配 | ⏳ 未做（资质依赖） | `PAYMENT_PROVIDER=wechat` 仍显式启动失败；需微信支付 APIv3 商户号/证书后实现 `Prepay/ParseNotify/Refund` |
-| P0-6 上线验收 | 🟡 隔离门禁已落地 | `scripts/gate-isolation.sh`（check/provision/run）+ `check-all.sh` 12 项（含隔离环境校验、压测评价/收藏打点）；隔离环境全量门禁证据写入 `.workbuddy/gate-evidence/<ts>/`。仍缺：恢复演练、监控告警、真实支付/登录（P0-5）、S3 兼容 Storage 适配器 |
-| P0-6 上线验收（隔离门禁） | 🟡 隔离全量门禁 ✅（2026-12-22） | `scripts/gate-isolation.sh check/provision/run`（隔离 env 校验、专用库 `itiao_gate` + 标记 `gate_meta.environment`、Redis DB 15、`.tmp/gate-resources` 存储、迁移版本校验、证据落 `.workbuddy/gate-evidence/<ts>/`）；`check-all.sh` 扩为 **12 项**（含隔离校验与探针后清 `rl:*`）。实测证据 `.workbuddy/gate-evidence/20261222-161430/`：**12/12 通过**，Go `PASS=758/SKIP=0`，M1–M100 全抓住，perf-gate 注入红/还原绿，security-probe 80/0/0，acceptance 28/28，module-smoke 13/13；另做浏览器 UI 业务实测 24/24（21 图，含桌面 1280×800）。**剩余**：P0-5 真实支付/登录、恢复演练、监控告警、S3 兼容 Storage |
+| P0-6 上线验收 | 🟡 隔离全量门禁已通过（2026-12-22 17:08） | `scripts/gate-isolation.sh check/provision/run`（隔离 env 校验、专用库 `itiao_gate` + 标记 `gate_meta.environment`、Redis DB 15、`.tmp/gate-resources` 存储、迁移版本校验、证据落 `.workbuddy/gate-evidence/<ts>/`）；`check-all.sh` 扩为 **12 项**（含隔离校验与探针后清 `rl:*`）。最新证据 `.workbuddy/gate-evidence/20261222-170840/`：**12/12 通过**，耗时 1934.1s，Go `PASS=758/SKIP=0`，M1–M100 全抓住，perf-gate 注入红（总 p95 27.25ms vs 基线 3.57ms）/还原绿，security-probe 80/0/0，acceptance 28/28，module-smoke 13/13；补充浏览器回归 10/10（含真实商户登录→工作台说明态→订单发货）与模块关闭说明态 2/2，更早一次业务全流程 24/24、21 张截图见 `20261222-161430`。改动已拆 5 个提交推送（`5e87b44`…`1a999a5`）。**剩余**：P0-5 真实支付/登录、独立目标恢复演练、监控告警、S3 兼容 Storage；从干净检出复现门禁待重跑 |
 | P0-7 用户基础面 | ✅ 地址簿 + 评价 + 收藏均已做 | **地址簿**：迁移 0007 `user_addresses`（部分唯一索引 `user_addresses_default_uniq` 保证每用户最多一个默认地址）+ `db/queries/addresses.sql`（写操作先 `LockUserForAddress` 行锁串行化）；`service/address.go`：CRUD/设默认/删默认自动提升最新地址/每用户 20 条上限/手机号与长度校验，跨用户一律 404；`GET/POST /api/v1/addresses`、`PUT/DELETE /api/v1/addresses/{id}`、`POST /api/v1/addresses/{id}/default`（路由策略 `levelRoles user`、限流 `address.write`）。`CreateOrderRequest.address_id` 可选：实物订单必填（缺省取默认地址，无地址 400）、数字资源忽略；在扣库存前解析并快照进 `orders.shipping_name/phone/address`，改/删地址簿不影响历史订单。前端 `addresses.tsx`、`src/shipping.tsx`、结算必须选定默认地址；订单详情未发货也展示收货快照。**评价**：迁移 0008 `product_reviews`（`order_item_id UNIQUE` 保证一明细一评；rating CHECK 1–5、content ≤1000 字）+ `db/queries/reviews_favorites.sql`；`service/reviews_favorites.go` 仅 `COMPLETED` 订单可评（未完成 409、跨用户/未知订单/未知明细 404、重复评价 409、评分/内容校验 400）；`GET /api/v1/products/{id}/reviews` 公开分页（返回 `rating_avg/rating_count`），`POST /api/v1/orders/{id}/reviews` 仅 user；`ProductSummary`/`ProductDetail` 聚合 `rating_avg/rating_count`，`Order.reviews` 在用户订单详情/列表带出本单评价、`OrderItem.id` 为映射键。**收藏**：迁移 0008 `user_favorites(PK(user_id,product_id))`；`PUT/DELETE /api/v1/favorites/{productId}` 幂等（仅实物商品，未知/数字 404）、`GET /api/v1/favorites` 分页（`FavoriteItem.product` 摘要 + `favorited_at`），`ProductSummary.is_favorited` 匿名恒 false、登录后按 `optionalUserID` 注入；整段仅 user 角色 + 单一 `favorite.write` 限流档。前端：商品详情/列表展示评分摘要与收藏按钮（`product/[id].tsx` 含评价列表与评价空态）、`favorites.tsx` 我的收藏页、订单详情已完成明细可展开评分（1–5 星）+ 选填内容并提交、展示「我的评价」。压测/冒烟/安全探针/端到端脚本与 `tools/loadtest/lib/address.js` 已同步（在首次下单前建/取地址） |
 
 已知缺口（诚实记录）：
 - 退款渠道调用成功后若进程在落库前崩溃，退款单会停在 `PROCESSING`，尚无自动补偿扫描；真实渠道需用 `refund_no` 作幂等键重试。
-- 前端未新增自动化测试（仓库既有前端测试只覆盖 API client 资源方法，P0-7 起补了地址/评价/收藏方法 + 下单带 `address_id` 的 client 用例）；本轮以 `tsc --noEmit` 通过 + Go 集成测试（PASS=758 / SKIP=0）+ 变异体 M1–M100（新增 M92–M100 全被抓住）+ 活服务验收（acceptance-app 28/28、security-probe 80/0/0、module-smoke 13/13）为验证。
+- 前端未新增仓库内自动化测试（既有前端测试只覆盖 API client 资源方法，P0-7 起补了地址/评价/收藏方法 + 下单带 `address_id` 的 client 用例）；本轮以 `tsc --noEmit` 通过 + Go 集成测试（PASS=758 / SKIP=0）+ 变异体 M1–M100（新增 M92–M100 全被抓住）+ 活服务验收（acceptance-app 28/28、security-probe 80/0/0、module-smoke 13/13）为验证。浏览器回归脚本在 `.tmp/frontend-regression.mjs`（未入库）。
+- 2026-12-22 追加修复（随 `1a999a5` 入库）：并发 401 刷新改为单飞、订单详情等页面水合竞态、`resources` 模块关闭时三端显示**说明态**（不再红字「资源不存在」）、`merchant/login.tsx` 表单校验与回归脚本商户密码；均已重新跑隔离门禁（`20261222-170840` 12/12）与浏览器回归（10/10 + 2/2）。
 - 评价与收藏的已知缺口（本轮故意不做）：评价不支持修改/删除/追评/晒图、商户回复与申诉；匿名/非购买用户不能评价（按既定规则仅已完成订单可评）。收藏仅支持实物商品；`product_reviews` 点赞/举报等治理能力未做。
 - 本轮额外修复：`service.go` 的 `normalizePage` 在 `pageSize=1` 且 `page` 较大时 `int32` 溢出（偏移绕回导致分页永远空集），已改为 `page-1 > MaxInt32/pageSize` 比较并补 3 条单测；订单详情页直接打开/刷新时会话尚未从 localStorage 水合就发请求得到 401「未登录」且不再重拉，已按其它页面模式等 `state.status === 'authed'` 再请求（acceptance 直接 `goto('/order/<id>')` 覆盖）。
 - 压测脚本验收后注意：security-probe 末尾限流段会把 admin 入口额度打满 60s，紧接着跑 module-smoke 会 429（先等窗口过期或清 `rl:*`）。`apps/app` 的 Web 验收产物在 `dist-web`（需 `expo export --platform web --output-dir dist-web`；默认 `expo export` 输出到 `dist`，preview-web 不读它）。

@@ -1,15 +1,15 @@
 # 生产上线准备阶段
 
-更新：2026-12-22。隔离环境全量门禁首次 12/12 通过（含活服务 4 项）；下一阶段以真实身份/收款（P0-5）、恢复演练、监控告警与 S3 兼容 Storage 为主。
+更新：2026-12-22。隔离环境全量门禁 12/12 通过（含活服务 4 项，证据 `20261222-170840`）；相关改动已拆成 5 个提交推送到 `origin/codex/digital-resources`（`5e87b44`…`1a999a5`）。下一阶段以真实身份/收款（P0-5）、恢复演练、监控告警与 S3 兼容 Storage 为主；P0-1~P0-4、P0-7 已落地，详见 [下一步方向建议](next-direction.md) 第 10 节。
 
 ## 2026-12-22 隔离环境全量门禁结果（当前状态）
 
 - 入口：`bash scripts/gate-isolation.sh run`（重建 `itiao_gate`、校验隔离标记/env、构建、迁移、`expo export`、起服务、跑 `check-all.sh`、写证据、结束停服务）。
-- 证据：`.workbuddy/gate-evidence/20261222-161430/`（`evidence.json`、`summary.md`、`check-all.log` 等）；候选 commit `afe3de7f12d31dd28a1df97b34c9b0b0ddfc1e23` + 未提交改动 82 个文件（工作树摘要 `33ea740d…`）；隔离库 `itiao_gate@localhost:25432`、Redis DB 15、`APP_ENV=dev`、迁移版本 8；耗时 1939.8s；退出码 0。
-- **`check-all.sh` 12/12 通过**：隔离环境门禁；gofmt/go vet；生成物漂移；Go 测试 **PASS=758 / SKIP=0**；压测比对单测；`verify-guards.py` 100 条变异（M1–M100）全部被指定测试抓住 + audit 残留自检通过；govulncheck 0 条可达漏洞；`verify-perf-gate.sh`（25ms 注入 → 门禁报红：总 p95 27.38ms vs 基线 3.57ms；还原 → 转绿）；`security-probe.mjs` **80 PASS / 0 FAIL / 0 SKIP**；`acceptance-app.mjs` **28/28**；`module-smoke.mjs` **13/13**。
-- **浏览器 UI 业务实测**：`computer use` 独立桌面用于打开页面与截图（`openAppUrl`/`get_app_state`/`get_snapshot`；视觉动作 advisor 本轮 `ADVISOR_INFERENCE_EXHAUSTED` 不可用），交互回归用 raw CDP 脚本 `.tmp/ui-business-test.mjs` 跑通 **24/24、21 张截图**（`.tmp/cu-shots/`）：用户登录→商品列表/详情→加购→无地址拦截→地址簿新增→结算→mock 支付→我的订单→收藏/取消→商户登录/发货→确认收货→评价回显→管理端模块/退款页→桌面 1280×800 无横向溢出。
-- 本轮顺带修复：`perf.sh`/`check-all.sh` 清限流键的 `while read` + `docker exec -i` 丢键（只有第 1 个键被删）、`verify-perf-gate.sh` probe 继承 120/10 限流导致 429 假红、`acceptance-app.mjs` 写死「1 条评价」、M25 因 `Count=0` 短路未被证明（跨租户测试补 B 自有商品断言）、`security-probe.mjs` 撒谎 Content-Length 断连判定不稳定、`gate-isolation.sh` 退出清理变量作用域与证据解析。
-- 仍待完成（P0-6 剩余）：真实微信登录/支付 provider（`PAYMENT_PROVIDER=wechat` 未实现，当前生产模式无法启动）；独立目标的 DB+文件恢复演练；监控告警真实触发/恢复；S3 兼容 `Storage` 适配器（多实例前提）；真实 ClamAV 实机样本演练。另发现：种子数据下 `resources` 模块为 DISABLED，`GET /api/v1/resources/mine` 被 moduleGate 回 404，商户工作台首屏显示红字「资源不存在」——符合模块开关契约但 UX 待优化（未改，待拍板）。
+- 证据：`.workbuddy/gate-evidence/20261222-170840/`（`evidence.json`、`summary.md`、`check-all.log` 等）；候选 commit `afe3de7f…` + 未提交改动 96 个文件（工作树摘要 `d2da2b3b…`），这批改动随后已切成 5 个提交（`5e87b44`、`3f2c9ee`、`ac57d44`、`da2c3ab`、`1a999a5`）推送到 `origin/codex/digital-resources`；隔离库 `itiao_gate@localhost:25432`、Redis DB 15、`APP_ENV=dev`、迁移版本 8；耗时 1934.1s；退出码 0。
+- **`check-all.sh` 12/12 通过**：隔离环境门禁；gofmt/go vet；生成物漂移；Go 测试 **PASS=758 / SKIP=0**；压测比对单测；`verify-guards.py` 100 条变异（M1–M100）全部被指定测试抓住 + audit 残留自检通过；govulncheck 0 条可达漏洞；`verify-perf-gate.sh`（注入 → 门禁报红：总 p95 **27.25ms** vs 基线 **3.57ms**；还原 → 转绿）；`security-probe.mjs` **80 PASS / 0 FAIL / 0 SKIP**；`acceptance-app.mjs` **28/28**；`module-smoke.mjs` **13/13**。
+- **补充浏览器回归（本机 raw CDP 脚本，未入库，位于 `.tmp/frontend-regression.mjs`）**：退款失败保留输入、返回列表焦点刷新、管理端冷刷新、真实商户登录→工作台说明态→订单发货 等 **10/10** 通过；`resources` 模块关闭时用户端 / 管理端 / 商户工作台显示**说明态**（不再出现红色「资源不存在」）**2/2** 通过。
+- **更早一次浏览器业务实测（`20261222-161430`，历史记录）**：`computer use` 独立桌面用于打开页面与截图，交互回归用 `.tmp/ui-business-test.mjs` 跑通 **24/24、21 张截图**：用户登录→商品列表/详情→加购→无地址拦截→地址簿新增→结算→mock 支付→我的订单→收藏/取消→商户登录/发货→确认收货→评价回显→管理端模块/退款页→桌面 1280×800 无横向溢出。该轮暴露的门禁脚本缺陷（`perf.sh` 清限流键只删第 1 个键、`verify-perf-gate.sh` probe 继承限流导致 429 假红、`acceptance-app.mjs` 写死「1 条评价」、M25 因 `Count=0` 短路未被证明、`security-probe.mjs` 撒谎 `Content-Length` 判定不稳、`gate-isolation.sh` 退出清理与证据解析）均已修复并在 `170840` 复验。
+- 仍待完成（P0-5 / P0-6 剩余）：真实微信登录与支付 provider（`PAYMENT_PROVIDER=wechat` 未实现，当前生产模式无法启动）；独立目标的 DB+文件恢复演练；监控告警真实触发/恢复；S3 兼容 `Storage` 适配器（多实例前提）；真实 ClamAV 实机样本演练。原「`resources` 模块关闭时商户工作台首屏显示红字『资源不存在』」已改为说明态并纳入浏览器回归（2/2）。
 
 ## 历史修复与验证边界（2026-11-18，已被上节取代）
 
@@ -24,15 +24,15 @@
 
 最终独立静态复核发现的上传提交后误删文件问题已完成失败→通过回归验证。该复核不包含全部前端页面的逐行审查或浏览器交互验证。
 
-Docker Desktop 已尝试启动，但 Linux 引擎管道不可用。迁移、数据库集成、真实 ClamAV、完整资源链路、备份恢复、活服务探针和性能验收仍是待执行项；完整 `scripts/check-all.sh` 门禁尚未通过。
+Docker Desktop 已尝试启动，但 Linux 引擎管道不可用。迁移、数据库集成、真实 ClamAV、完整资源链路、备份恢复、活服务探针和性能验收仍是待执行项；完整 `scripts/check-all.sh` 门禁尚未通过。（以上为 2026-11-18 的历史状态；2026-12-22 已全部通过，见上节。）
 
 ## 执行顺序与退出条件
 
 | 顺序 | 工作 | 依赖 | 可验收结果 |
 | --- | --- | --- | --- |
-| 1 | 恢复隔离验收环境并建立候选版本记录 | 可用 PostgreSQL、Redis、ClamAV、浏览器与私有存储目录 | 从干净检出安装；迁移 0001–0005 成功；`scripts/check-all.sh` 全部执行，数据库测试 SKIP=0；记录提交号、配置、日志与结果 |
+| 1 | 恢复隔离验收环境并建立候选版本记录 | 可用 PostgreSQL、Redis、ClamAV、浏览器与私有存储目录 | 从干净检出安装；迁移 0001–0008 成功；`scripts/check-all.sh` 全部执行，数据库测试 SKIP=0；记录提交号、配置、日志与结果 |
 | 2 | 接入真实登录和支付 provider | 开放平台/商户资质、应用标识、商户号、证书与回调域名 | 生产启动校验通过；登录失败与角色边界验证；支付创建、签名/解密、金额与商户绑定、重复/乱序通知均有回归；真实环境完成最小交易 |
-| 3 | 交付可操作的退款闭环 | 真实支付 provider 与退款权限设计 | 退款申请、幂等、状态查询/通知、失败重试和管理员审计可用；退款确认、订单 REFUNDED、权益撤销同事务；退款后已签发票据也不能下载 |
+| 3 | 交付可操作的退款闭环 | 真实支付 provider 与退款权限设计（申请/裁决/幂等/驳回恢复/撤权已用 mock provider 落地并验证，见 [下一步方向建议](next-direction.md) 第 10 节） | 退款申请、幂等、状态查询/通知、失败重试和管理员审计可用；退款确认、订单 REFUNDED、权益撤销同事务；退款后已签发票据也不能下载 |
 | 4 | 验收资源链路与恢复能力 | 前三项、可监控存储和扫描器 | 上传→扫描→审核→领取/支付→下载→退款撤权端到端通过；跨商户/扫描异常/存储满/CAS 冲突有回归；在独立目标完成一次 DB+文件恢复并记录耗时 |
 | 5 | 完成生产配置、监控与发布演练 | 域名/TLS、密钥管理、日志告警、候选制品 | 生产禁用 mock 绕过；敏感日志检查；告警能实际触发和恢复；灰度、回退、备份与值守安排完成，逐项签署 Go/No-Go |
 
@@ -46,7 +46,7 @@ Docker Desktop 已尝试启动，但 Linux 引擎管道不可用。迁移、数�
 
 ## 发布验收清单
 
-- [ ] 候选提交可从干净检出复现构建，生成物与契约一致，完整门禁通过。
+- [ ] 候选提交可从干净检出复现构建，生成物与契约一致，完整门禁通过。（隔离门禁已在含 96 个未提交改动的候选树上通过，这些改动随后已提交为 `5e87b44`…`1a999a5`；从干净检出复现仍需再跑一次。）
 - [ ] 真实登录、真实支付和退款均在目标渠道验证；模拟回调不能进入生产。
 - [ ] 退款、撤权、票据重放、过期和跨商户用例通过。
 - [ ] 恶意文件、扫描服务离线、队列积压、配额耗尽与数据库短暂故障演练通过。

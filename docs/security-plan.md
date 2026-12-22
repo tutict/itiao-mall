@@ -4,6 +4,8 @@
 依据：`docs/security-test-report.md`（本轮实测）
 原则：**每条都有"验收标准"，且验收标准必须能被一条命令或一条变异体验证。** 不能被验证的加固条目不该出现在这张表里。
 
+> **后续状态（2026-12-22 文档对账）**：本文是 2026-10-10 的计划与执行记录，文中「未完成 / 仍未完成」表为**当时**状态。其后已关闭：P3-9 `cover_url` 拒绝内网地址（第二轮已完成）、P3-8 订单状态机收归 `domain`（2026-12-22 的 P0-1 落地：`TransitionOrder` 单一 CAS 写入口 + `domain/order.go` 的 `allowedTransitions`）。**仍未关闭**：P0-2 真实微信支付 Provider（依赖资质）、回调报文 `ev.Success` 未校验（仍未修，属 P0-2 范围）、P3-10 前端 Web token 存储（待拍板）。最新门禁与上线状态见 [生产上线准备](production-readiness.md) 与 [下一步方向建议](next-direction.md) 第 10 节。
+
 ---
 
 ## 0. 全景

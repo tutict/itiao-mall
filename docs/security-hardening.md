@@ -3,6 +3,8 @@
 范围：`itiao-mall` 全仓（Go 后端 `services/api` + Expo 前端 `apps/`）
 方法：攻击面逐项审计 → 用真实工具拿证据 → 修 → 补守卫 → 变异验证
 
+> **后续状态（2026-12-22 文档对账）**：本文是 2026-10-10 的报告，`没做的部分` 为当时口径。已关闭项：`order_status` 状态机收归 `domain`（2026-12-22 P0-1 落地：`TransitionOrder` 单一 CAS 写入口，回调 / 取消 / 发货 / 确认收货 / 退款 / 超时关单全部走它）。仍未关闭：微信支付 Provider（依赖资质）、回调 `ev.Success` 未校验、前端 Web token 存储方式待拍板。最新状态见 [生产上线准备](production-readiness.md) 与 [下一步方向建议](next-direction.md) 第 10 节。
+
 **一句话结论**：找到 7 个真实问题，修掉 6 个，其中 2 个是 P0（一个"免费下单后门"、一个内存耗尽 DoS）。
 另有 1 个需要你拍板（Go 工具链升级）。审计过程中还顺带发现**限流测试曾整体静默跳过** ——
 那是比"未证明"更值得警惕的一类问题，见第八节。
@@ -380,7 +382,7 @@ cd services/api && go mod edit -go=1.26.1
 | **实现微信支付 Provider** | 需要商户号 + APIv3 证书。这是 P0-1 的另一半（`PAYMENT_PROVIDER=wechat` 目前直接报"尚未实现"） |
 | **HSTS** | 属于部署清单。加了要么无效，要么破坏本地调试 |
 | **前端 localStorage 加固** | Expo web 的官方限制（无 httpOnly cookie 通路）。要根治得改成 BFF 模式，是架构级改动 |
-| **`order_status` 状态机收归 domain** | 上一轮就挂着的历史债（`SHIPPED/COMPLETED/REFUNDING/REFUNDED` 四态无写入路径）。它是**业务逻辑风险**不是安全漏洞，本轮没动 |
+| **`order_status` 状态机收归 domain** | 上一轮就挂着的历史债（`SHIPPED/COMPLETED/REFUNDING/REFUNDED` 四态无写入路径）。它是**业务逻辑风险**不是安全漏洞，本轮没动（**2026-12-22 已随 P0-1 落地**：`TransitionOrder` 单一 CAS 写入口） |
 | **限流 key 的内存增长曲线** | 未测。大量不同 subject 会留下多少 key 是未知数 |
 | **依赖供应链扫描以外的部分** | 前端 `npm audit` 未跑（沙箱里 npm 会崩，见项目记忆） |
 
