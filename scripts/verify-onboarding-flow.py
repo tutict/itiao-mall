@@ -16,8 +16,7 @@
 退出码：0 = 全部符合预期；非 0 = 有一步不符（并打印实际响应体）。
 
 用法：
-    C:/Users/tutic/.workbuddy/binaries/python/versions/3.13.12/python.exe \
-        scripts/verify-onboarding-flow.py [--base http://localhost:8080]
+    python -u scripts/verify-onboarding-flow.py [--base http://localhost:8080]
 """
 
 from __future__ import annotations

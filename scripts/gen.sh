@@ -6,7 +6,11 @@
 set -euo pipefail
 
 # 本机 Bash 的 PATH 是断的，先补 PortableGit
-export PATH="/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/usr/bin:/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/bin:$PATH"
+_script_dir="${BASH_SOURCE[0]%/*}"
+if [ "$_script_dir" = "${BASH_SOURCE[0]}" ]; then _script_dir="."; fi
+# shellcheck source=scripts/lib/common.sh
+. "$_script_dir/lib/common.sh"
+setup_tool_path
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"

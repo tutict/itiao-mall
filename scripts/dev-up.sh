@@ -60,7 +60,11 @@
 # 真正会中断的地方（build / migrate）单独判退出码。
 set -uo pipefail
 
-export PATH="/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/usr/bin:/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/bin:/c/Program Files/Go/bin:$PATH"
+_script_dir="${BASH_SOURCE[0]%/*}"
+if [ "$_script_dir" = "${BASH_SOURCE[0]}" ]; then _script_dir="."; fi
+# shellcheck source=scripts/lib/common.sh
+. "$_script_dir/lib/common.sh"
+setup_tool_path
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -101,17 +105,6 @@ warn() { WARN+=("$1"); printf '  \033[33m  ! %s\033[0m\n' "$1"; }
 ok() { printf '  \033[32m  ✓ %s\033[0m\n' "$1"; }
 info() { printf '      %s\n' "$1"; }
 section() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
-
-resolve_python() {
-  if [ -n "${PYTHON_BIN:-}" ]; then echo "$PYTHON_BIN"; return 0; fi
-  local managed="C:/Users/tutic/.workbuddy/binaries/python/versions/3.13.12/python.exe"
-  if [ -x "$managed" ]; then echo "$managed"; return 0; fi
-  local c
-  for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1; then command -v "$c"; return 0; fi
-  done
-  return 1
-}
 
 # ---- 端口与进程的小工具 ----
 

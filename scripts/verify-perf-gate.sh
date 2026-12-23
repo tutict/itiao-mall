@@ -21,37 +21,14 @@
 # 退出码: 0 = 门禁确实有牙（该红时红、该绿时绿）；非 0 = 门禁无效或流程出错。
 set -euo pipefail
 
-export PATH="/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/usr/bin:/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/bin:$PATH"
+_script_dir="${BASH_SOURCE[0]%/*}"
+if [ "$_script_dir" = "${BASH_SOURCE[0]}" ]; then _script_dir="."; fi
+# shellcheck source=scripts/lib/common.sh
+. "$_script_dir/lib/common.sh"
+setup_tool_path
 
-# 解析一个可用的 Python 解释器。
-#
-# 之前这里是硬编码的绝对路径（C:/Users/tutic/.../python.exe）。那在本机能跑，
-# 换台机器就必然失败 —— 而且报错出现在脚本中段，配上 `set -e` 就是一句
-# "line N: No such file or directory"，与"性能门禁失效"完全混得起来。
-# 人只会以为门禁坏了，不会想到是解释器找不到。
-#
-# 现在的顺序：本机托管版（保持本机行为不变）→ PYTHON_BIN 覆盖 → PATH 上的
-# python3 / python → 明确报错并说明怎么修。
-resolve_python() {
-  if [ -n "${PYTHON_BIN:-}" ]; then
-    echo "$PYTHON_BIN"
-    return 0
-  fi
-  local managed="C:/Users/tutic/.workbuddy/binaries/python/versions/3.13.12/python.exe"
-  if [ -x "$managed" ]; then
-    echo "$managed"
-    return 0
-  fi
-  local candidate
-  for candidate in python3 python; do
-    if command -v "$candidate" >/dev/null 2>&1; then
-      command -v "$candidate"
-      return 0
-    fi
-  done
-  return 1
-}
-
+# Python 解释器统一由 scripts/lib/common.sh 的 resolve_python 解析
+# （PYTHON_BIN → 托管版 → PATH 上的 python3/python）；找不到就明确报错说明怎么修。
 if ! PY="$(resolve_python)"; then
   echo "找不到 Python 解释器。" >&2
   echo "  本机默认用托管版；若在别的机器上跑，请设 PYTHON_BIN 指向解释器：" >&2

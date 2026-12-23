@@ -30,7 +30,11 @@
 # 退出码：0 = 通过；非 0 = 隔离校验失败或门禁失败（run 透传 check-all 退出码）。
 set -uo pipefail
 
-export PATH="/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/usr/bin:/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/bin:$PATH"
+_script_dir="${BASH_SOURCE[0]%/*}"
+if [ "$_script_dir" = "${BASH_SOURCE[0]}" ]; then _script_dir="."; fi
+# shellcheck source=scripts/lib/common.sh
+. "$_script_dir/lib/common.sh"
+setup_tool_path
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -46,26 +50,6 @@ ERRORS=()
 
 err() { ERRORS+=("$1"); }
 hr() { printf '%s\n' "------------------------------------------------------------"; }
-
-resolve_python() {
-  if [ -n "${PYTHON_BIN:-}" ]; then
-    echo "$PYTHON_BIN"
-    return 0
-  fi
-  local managed="C:/Users/tutic/.workbuddy/binaries/python/versions/3.13.12/python.exe"
-  if [ -x "$managed" ]; then
-    echo "$managed"
-    return 0
-  fi
-  local c
-  for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1; then
-      command -v "$c"
-      return 0
-    fi
-  done
-  return 1
-}
 
 # 解析 postgres URL 的 host/port/db；只接受单层无 query 影响的标准形态。
 DB_HOST=""

@@ -36,7 +36,11 @@
 
 set -uo pipefail
 
-export PATH="/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/usr/bin:/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/bin:$PATH"
+_script_dir="${BASH_SOURCE[0]%/*}"
+if [ "$_script_dir" = "${BASH_SOURCE[0]}" ]; then _script_dir="."; fi
+# shellcheck source=scripts/lib/common.sh
+. "$_script_dir/lib/common.sh"
+setup_tool_path
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -48,6 +52,9 @@ PER_STEP="${PER_STEP:-1}"
 API_PORT="${API_PORT:-8080}"
 BASE_URL="${BASE_URL:-http://localhost:${API_PORT}}"
 RESULTS_DIR="tools/loadtest/results"
+RATE_LIMIT_REDIS_CONTAINER="${RATE_LIMIT_REDIS_CONTAINER:-itiao-redis}"
+RATE_LIMIT_REDIS_DB="${RATE_LIMIT_REDIS_DB:-${REDIS_DB:-0}}"
+RATE_LIMIT_KEY_PATTERN="${RATE_LIMIT_KEY_PATTERN:-rl:*}"
 
 # 尾延迟正是抓"后端引入问题"最灵的指标，而 k6 默认统计集**不含 p(99)**。
 # 不显式声明，汇总里那列会是 undefined（实测）。
@@ -73,7 +80,7 @@ fi
 # http_req_failed 冲到 95% —— 那条曲线看起来像"系统一压就崩"，
 # 实际是限流器在工作。**这正是探底最容易得出错误结论的地方**，
 # 所以它排第一，且必须先确认。
-RATE_KEYS="$(docker exec -i itiao-redis redis-cli --scan --pattern 'rl:*' 2>/dev/null | tr -d '\r' | wc -l | tr -d ' ')"
+RATE_KEYS="$(docker exec -i "$RATE_LIMIT_REDIS_CONTAINER" redis-cli -n "$RATE_LIMIT_REDIS_DB" --scan --pattern "$RATE_LIMIT_KEY_PATTERN" 2>/dev/null | tr -d '\r' | wc -l | tr -d ' ')"
 if [ -n "${RATE_KEYS:-}" ] && [ "$RATE_KEYS" != "0" ]; then
   echo "   注意：Redis 里有 $RATE_KEYS 个限流计数键。探底前会清掉 ——"
   echo "   但如果被测 API 的限流阈值仍是默认的 120/min，读接口会立刻 429。"
@@ -94,10 +101,9 @@ echo "   API=$BASE_URL 就绪"
 # 于是"拐点"出现在一个纯属人为的数字上。这个坑比看不出拐点更坏 ——
 # 它给出一个**指向错误方向**的结论。
 if [ "${SKIP_RESET:-0}" != "1" ]; then
-  keys="$(docker exec -i itiao-redis redis-cli --scan --pattern 'rl:*' 2>/dev/null | tr -d '\r')"
-  if [ -n "$keys" ]; then
-    printf '%s\n' "$keys" | xargs docker exec -i itiao-redis redis-cli DEL >/dev/null
-    echo "   已清掉 $(printf '%s\n' "$keys" | wc -l) 个限流计数键"
+  _rl_deleted="$(clear_rate_limit_keys "$RATE_LIMIT_REDIS_CONTAINER" "$RATE_LIMIT_REDIS_DB" "$RATE_LIMIT_KEY_PATTERN")"
+  if [ "$_rl_deleted" != "0" ]; then
+    echo "   已清掉 $_rl_deleted 个限流计数键"
   fi
 fi
 
@@ -116,8 +122,7 @@ for vus in "${STEP_ARRAY[@]}"; do
 
   # 每档之前清限流：档位之间也要同一起跑线（同上）。
   if [ "${SKIP_RESET:-0}" != "1" ]; then
-    keys="$(docker exec -i itiao-redis redis-cli --scan --pattern 'rl:*' 2>/dev/null | tr -d '\r')"
-    [ -n "$keys" ] && printf '%s\n' "$keys" | xargs docker exec -i itiao-redis redis-cli DEL >/dev/null
+    clear_rate_limit_keys "$RATE_LIMIT_REDIS_CONTAINER" "$RATE_LIMIT_REDIS_DB" "$RATE_LIMIT_KEY_PATTERN" >/dev/null
   fi
 
   STEPS="$vus" STAGE_SECONDS="$STAGE_SECONDS" RAMP_SECONDS="$RAMP_SECONDS" \

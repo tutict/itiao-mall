@@ -43,7 +43,11 @@
 
 set -euo pipefail
 
-export PATH="/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/usr/bin:/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/bin:/c/Program Files/Go/bin:$PATH"
+_script_dir="${BASH_SOURCE[0]%/*}"
+if [ "$_script_dir" = "${BASH_SOURCE[0]}" ]; then _script_dir="."; fi
+# shellcheck source=scripts/lib/common.sh
+. "$_script_dir/lib/common.sh"
+setup_tool_path
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -111,17 +115,6 @@ run_fatal() {
 }
 
 # 解析 Python 解释器。放在最前面，因为第 1 步就要用它。
-resolve_python() {
-  if [ -n "${PYTHON_BIN:-}" ]; then echo "$PYTHON_BIN"; return 0; fi
-  local managed="C:/Users/tutic/.workbuddy/binaries/python/versions/3.13.12/python.exe"
-  if [ -x "$managed" ]; then echo "$managed"; return 0; fi
-  local c
-  for c in python3 python; do
-    if command -v "$c" >/dev/null 2>&1; then command -v "$c"; return 0; fi
-  done
-  return 1
-}
-
 # ---- 1. 变异体残留自检（必须最先）----
 #
 # 为什么排第一：上一轮变异验证被 SIGTERM 杀掉时，被改坏的源码留在了工作区
@@ -421,27 +414,13 @@ fi
 # 有牙的证据）。但 429 窗口是 60s，紧接着的 module-smoke 需要 admin 登录 ——
 # 不清的话门禁会因为上一步的合法输出而红，root cause 与"模块坏了"长得一样。
 # 只清限流前缀键，且清的是当前门禁使用的 Redis 逻辑库（隔离环境为 DB 15）。
-clear_rate_limit_keys() {
-  local db="${REDIS_DB:-0}" container="${GATE_REDIS_CONTAINER:-itiao-redis}"
-  local keys
-  keys="$(docker exec -i "$container" redis-cli -n "$db" --scan --pattern 'rl:*' 2>/dev/null | tr -d '\r' || true)"
-  [ -n "$keys" ] || { echo "  已清理探针遗留的限流计数（Redis DB $db，0 个）"; return 0; }
-  local k deleted=0
-  while IFS= read -r k; do
-    [ -n "$k" ] || continue
-    # ★ stdin 必须指到 /dev/null：`docker exec -i` 会读走 while 的 here-string，
-    # 第一轮之后剩下的键全部丢掉 —— 实测只删掉第 1 个键，其余留在库里，
-    # 紧接着的 module-smoke 因 admin 登录限流 429 而红（看着像模块坏了）。
-    if [ "$(docker exec -i "$container" redis-cli -n "$db" DEL "$k" </dev/null 2>/dev/null | tr -d '\r')" = "1" ]; then
-      deleted=$((deleted + 1))
-    fi
-  done <<< "$keys"
-  echo "  已清理探针遗留的限流计数（Redis DB $db，$deleted 个）"
-}
 if [ "$QUICK" = "1" ]; then
   : # 探针未跑，无需清理
 else
-  clear_rate_limit_keys
+  _rl_db="${REDIS_DB:-0}"
+  _rl_container="${GATE_REDIS_CONTAINER:-itiao-redis}"
+  _rl_deleted="$(clear_rate_limit_keys "$_rl_container" "$_rl_db" 'rl:*')"
+  echo "  已清理探针遗留的限流计数（Redis DB $_rl_db，$_rl_deleted 个）"
 fi
 
 # ---- 11. 端到端验收 ----

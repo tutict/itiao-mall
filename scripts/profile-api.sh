@@ -38,7 +38,11 @@
 
 set -uo pipefail
 
-export PATH="/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/usr/bin:/c/Users/tutic/.workbuddy/binaries/PortableGit/versions/1.2.0/bin:$PATH"
+_script_dir="${BASH_SOURCE[0]%/*}"
+if [ "$_script_dir" = "${BASH_SOURCE[0]}" ]; then _script_dir="."; fi
+# shellcheck source=scripts/lib/common.sh
+. "$_script_dir/lib/common.sh"
+setup_tool_path
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -49,6 +53,9 @@ API_PORT="${API_PORT:-8080}"
 BASE_URL="${BASE_URL:-http://localhost:${API_PORT}}"
 PPROF_ADDR="${PPROF_ADDR:-http://127.0.0.1:6060}"
 OUT_DIR="${OUT_DIR:-tools/loadtest/results}"
+RATE_LIMIT_REDIS_CONTAINER="${RATE_LIMIT_REDIS_CONTAINER:-itiao-redis}"
+RATE_LIMIT_REDIS_DB="${RATE_LIMIT_REDIS_DB:-${REDIS_DB:-0}}"
+RATE_LIMIT_KEY_PATTERN="${RATE_LIMIT_KEY_PATTERN:-rl:*}"
 
 mkdir -p "$OUT_DIR"
 PROFILE="$OUT_DIR/cpu-$(date +%Y%m%d-%H%M%S).pb.gz"
@@ -102,10 +109,9 @@ echo "== 2/4 起压测 =="
 
 # 清限流计数：不清的话 profile 里可能混进 429 路径，而那是限流器不是系统。
 if [ "${SKIP_RESET:-0}" != "1" ]; then
-  keys="$(docker exec -i itiao-redis redis-cli --scan --pattern 'rl:*' 2>/dev/null | tr -d '\r')"
-  if [ -n "$keys" ]; then
-    printf '%s\n' "$keys" | xargs docker exec -i itiao-redis redis-cli DEL >/dev/null 2>&1 || true
-    echo "   已清限流计数键 $(printf '%s\n' "$keys" | wc -l) 个"
+  _rl_deleted="$(clear_rate_limit_keys "$RATE_LIMIT_REDIS_CONTAINER" "$RATE_LIMIT_REDIS_DB" "$RATE_LIMIT_KEY_PATTERN")"
+  if [ "$_rl_deleted" != "0" ]; then
+    echo "   已清限流计数键 $_rl_deleted 个"
   fi
 fi
 
