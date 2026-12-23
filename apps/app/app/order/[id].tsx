@@ -7,10 +7,14 @@ import {
   formatCents,
   formatStars,
   isCancellable,
+  isOrderFinished,
   isPayable,
   isRefundable,
+  isRefunding,
+  isShipped,
   ORDER_STATUS_LABEL,
   REFUND_STATUS_LABEL,
+  refundStatusTone,
 } from '../../src/format';
 import { useSession } from '../../src/session';
 import {
@@ -327,13 +331,7 @@ export default function OrderDetailScreen() {
             <Title>退款申请</Title>
             <Badge
               text={REFUND_STATUS_LABEL[refund.status]}
-              tone={
-                refund.status === 'SUCCEEDED'
-                  ? 'success'
-                  : refund.status === 'REJECTED' || refund.status === 'FAILED'
-                    ? 'warning'
-                    : 'neutral'
-              }
+              tone={refundStatusTone(refund.status)}
             />
           </Row>
           <Muted>退款单号：{refund.refund_no}</Muted>
@@ -370,7 +368,7 @@ export default function OrderDetailScreen() {
         />
       ) : null}
 
-      {order.status === 'SHIPPED' ? (
+      {isShipped(order.status) ? (
         <Button
           label="确认收货"
           loading={busy === 'confirm'}
@@ -401,7 +399,16 @@ export default function OrderDetailScreen() {
         </Card>
       ) : null}
 
-      {!payable && !cancellable && order.status !== 'SHIPPED' && !refundable ? (
+      {isRefunding(order.status) ? (
+        <Card>
+          <Title>退款处理中</Title>
+          <Muted>
+            退款申请正在等待商户或平台裁决，裁决完成后订单状态会自动更新；无需重复提交。
+          </Muted>
+        </Card>
+      ) : null}
+
+      {isOrderFinished(order.status) ? (
         <Card>
           <Title>订单已结束</Title>
           <Muted>

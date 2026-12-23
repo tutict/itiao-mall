@@ -2,7 +2,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { TextInput } from 'react-native';
 import type { Order } from '../../../src/api/client';
-import { formatCents, ORDER_STATUS_LABEL, REFUND_STATUS_LABEL } from '../../../src/format';
+import {
+  formatCents,
+  isAwaitingShipment,
+  isRefunding,
+  ORDER_STATUS_LABEL,
+  REFUND_STATUS_LABEL,
+} from '../../../src/format';
 import { useMerchantSession } from '../../../src/session';
 import {
   Badge,
@@ -106,7 +112,7 @@ export default function MerchantOrderDetailScreen() {
           <Title>{order.order_no}</Title>
           <Badge
             text={ORDER_STATUS_LABEL[order.status]}
-            tone={order.status === 'PAID' ? 'warning' : 'success'}
+            tone={isAwaitingShipment(order.status) ? 'warning' : 'success'}
           />
         </Row>
         <Muted>下单于 {new Date(order.created_at).toLocaleString()}</Muted>
@@ -145,7 +151,7 @@ export default function MerchantOrderDetailScreen() {
         <Muted>物流单号：{order.shipping_tracking_no || '（未发货）'}</Muted>
       </Card>
 
-      {order.status === 'REFUNDING' ? (
+      {isRefunding(order.status) ? (
         <Card>
           <Title>售后提示</Title>
           <Muted>
@@ -158,7 +164,7 @@ export default function MerchantOrderDetailScreen() {
       {error ? <ErrorText>{error}</ErrorText> : null}
       {message ? <Muted>{message}</Muted> : null}
 
-      {order.status === 'PAID' ? (
+      {isAwaitingShipment(order.status) ? (
         <Card>
           <Title>发货</Title>
           <TextInput
@@ -174,7 +180,7 @@ export default function MerchantOrderDetailScreen() {
             placeholder="物流单号"
             value={trackingNo}
             onChangeText={setTrackingNo}
-            maxLength={80}
+            maxLength={64}
             style={inputStyle}
           />
           <Button label="确认发货" loading={busy} disabled={busy} onPress={() => void ship()} />

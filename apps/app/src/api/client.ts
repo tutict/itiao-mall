@@ -123,7 +123,7 @@ export type ApiClientOptions = {
 
 type RequestInit_ = {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
-  query?: Record<string, string | number | undefined>;
+  query?: Record<string, string | number | readonly (string | number)[] | undefined>;
   body?: unknown;
   /** 需要登录的接口默认带 token；登录/注册类接口传 false。 */
   auth?: boolean;
@@ -345,7 +345,7 @@ export class ApiClient {
   }
 
   listMerchantRefunds(
-    params: { status?: OrderRefundStatus; page?: number; page_size?: number } = {},
+    params: { status?: readonly OrderRefundStatus[]; page?: number; page_size?: number } = {},
   ) {
     return this.request<OrderRefundPage>('/api/v1/merchant/refunds', { query: params });
   }
@@ -358,7 +358,9 @@ export class ApiClient {
   }
 
   // ---- 售后（平台端）----
-  listAdminRefunds(params: { status?: OrderRefundStatus; page?: number; page_size?: number } = {}) {
+  listAdminRefunds(
+    params: { status?: readonly OrderRefundStatus[]; page?: number; page_size?: number } = {},
+  ) {
     return this.request<OrderRefundPage>('/api/v1/admin/refunds', { query: params });
   }
 
@@ -561,17 +563,7 @@ export class ApiClient {
     };
     let response = await send(session.accessToken);
     if (response.status === 401) {
-      const latest = this.hooks.getSession();
-      if (!latest) {
-        this.hooks.onSessionChanged?.(null);
-        throw new ApiError(401, { title: '登录已过期' });
-      }
-      const refreshed =
-        latest.accessToken !== session.accessToken ? latest : await this.hooks.refresh();
-      if (!refreshed) {
-        this.hooks.onSessionChanged?.(null);
-        throw new ApiError(401, { title: '登录已过期' });
-      }
+      const refreshed = await this.refreshAfter401(session.accessToken);
       response = await send(refreshed.accessToken);
     }
     const payload = safeJson(await response.text());
@@ -648,11 +640,40 @@ export class ApiClient {
   private buildUrl(path: string, query?: RequestInit_['query']): string {
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [key, value] of Object.entries(query ?? {})) {
-      if (value !== undefined && value !== null && value !== '') {
+      if (value === undefined || value === null || value === '') continue;
+      if (Array.isArray(value)) {
+        if (value.length === 0) continue;
+        // 契约里数组参数是 style: form, explode: false —— 必须逗号拼接，不能重复同名 key。
+        url.searchParams.set(key, value.map(String).join(','));
+      } else {
         url.searchParams.set(key, String(value));
       }
     }
     return url.toString();
+  }
+
+  /**
+   * 收到 401 后取得一个可用于重试的会话：
+   *  - 别的请求可能已经完成刷新并更新了会话，直接用它的新 token 重试，别再轮换一次
+   *    （refresh token 单次有效，重复使用会被判重放）；
+   *  - 否则尝试刷新；失败则清空会话并抛 401。
+   * raw GET 与上传两条链路共用，避免两处各自演化出不同的刷新语义。
+   */
+  private async refreshAfter401(staleAccessToken: string | null): Promise<SessionTokens> {
+    const latest = this.hooks.getSession();
+    if (!latest) {
+      this.hooks.onSessionChanged?.(null);
+      throw new ApiError(401, { title: '登录已过期' });
+    }
+    if (staleAccessToken !== null && latest.accessToken !== staleAccessToken) {
+      return latest;
+    }
+    const refreshed = await this.hooks.refresh();
+    if (!refreshed) {
+      this.hooks.onSessionChanged?.(null);
+      throw new ApiError(401, { title: '登录已过期' });
+    }
+    return refreshed;
   }
 
   private async request<T>(path: string, options: RequestInit_ = {}): Promise<T> {
@@ -679,20 +700,8 @@ export class ApiClient {
     let res = await send(session?.accessToken ?? null);
 
     // access token 过期 → 刷新一次再重试。
-    // 并发请求同时收到 401 时，另一个请求可能已经完成刷新并更新了会话：
-    // 直接用它的新 token 重试，别再轮换一次（refresh token 单次有效，重复使用会被判重放）。
     if (res.status === 401 && auth && retryOn401) {
-      const latest = this.hooks.getSession();
-      if (!latest) {
-        this.hooks.onSessionChanged?.(null);
-        throw new ApiError(401, { title: '登录已过期' });
-      }
-      const refreshed =
-        session && latest.accessToken !== session.accessToken ? latest : await this.hooks.refresh();
-      if (!refreshed) {
-        this.hooks.onSessionChanged?.(null);
-        throw new ApiError(401, { title: '登录已过期' });
-      }
+      const refreshed = await this.refreshAfter401(session?.accessToken ?? null);
       res = await send(refreshed.accessToken);
     }
 

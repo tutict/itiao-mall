@@ -367,3 +367,28 @@ test('upload 401 retries with a token refreshed by another request without rotat
   assert.equal(refreshCalls, 0);
   assert.deepEqual(sent, ['Bearer expired', 'Bearer fresh-by-other-request']);
 });
+
+test('refund lists send multiple statuses as one comma-separated query value', async (t) => {
+  const urls = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(new URL(url));
+    return Response.json({ items: [], total: 0, page: 1, page_size: 50 });
+  });
+  const api = new ApiClient({
+    baseUrl: 'http://localhost:8080',
+    hooks: { getSession: () => session, refresh: async () => null },
+  });
+  await api.listMerchantRefunds({
+    status: ['SUCCEEDED', 'REJECTED', 'FAILED'],
+    page: 1,
+    page_size: 50,
+  });
+  await api.listAdminRefunds({ status: ['PROCESSING'], page: 1, page_size: 50 });
+  await api.listAdminRefunds({ status: undefined, page: 1, page_size: 50 });
+
+  assert.equal(urls[0].pathname, '/api/v1/merchant/refunds');
+  // 契约是 form + explode: false：只能出现一个 status key，值用逗号拼接。
+  assert.deepEqual(urls[0].searchParams.getAll('status'), ['SUCCEEDED,REJECTED,FAILED']);
+  assert.equal(urls[1].searchParams.get('status'), 'PROCESSING');
+  assert.equal(urls[2].searchParams.has('status'), false);
+});

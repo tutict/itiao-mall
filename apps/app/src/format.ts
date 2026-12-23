@@ -38,6 +38,26 @@ export function isRefundable(status: OrderStatus): boolean {
   return status === 'PAID' || status === 'SHIPPED';
 }
 
+/** 待发货：已支付且尚未发货，商户端可执行发货。 */
+export function isAwaitingShipment(status: OrderStatus): boolean {
+  return status === 'PAID';
+}
+
+/** 已发货：用户端可确认收货。 */
+export function isShipped(status: OrderStatus): boolean {
+  return status === 'SHIPPED';
+}
+
+/** 有进行中的退款申请：订单处于 REFUNDING，等待商户/平台裁决。 */
+export function isRefunding(status: OrderStatus): boolean {
+  return status === 'REFUNDING';
+}
+
+/** 订单已进入无需用户继续操作的终态（已完成 / 已取消 / 已退款）。 */
+export function isOrderFinished(status: OrderStatus): boolean {
+  return status === 'COMPLETED' || status === 'CANCELLED' || status === 'REFUNDED';
+}
+
 /** 地址展示：地区为空时不要留多余空格（与后端 fullAddress 的快照规则一致）。 */
 export function formatAddress(region: string, detail: string): string {
   return region ? `${region} ${detail}` : detail;
@@ -67,6 +87,22 @@ export const REFUND_STATUS_LABEL: Record<OrderRefundStatus, string> = {
   REJECTED: '退款被驳回',
   FAILED: '退款失败',
 };
+
+/** 「已结束」筛选包含全部终态 —— 只筛 SUCCEEDED 会把驳回/失败的退款单漏掉。 */
+export const FINISHED_REFUND_STATUSES: readonly OrderRefundStatus[] = [
+  'SUCCEEDED',
+  'REJECTED',
+  'FAILED',
+];
+
+export type RefundBadgeTone = 'neutral' | 'warning' | 'success';
+
+/** 退款单徽标配色：成功=成功色，驳回/失败=警告色，处理中/申请中=中性。 */
+export function refundStatusTone(status: OrderRefundStatus): RefundBadgeTone {
+  if (status === 'SUCCEEDED') return 'success';
+  if (status === 'REJECTED' || status === 'FAILED') return 'warning';
+  return 'neutral';
+}
 
 /** 后端 mock 回调需要一个 transaction_id，用它按 order_no 派生，保证重复回调可被幂等拦住。 */
 export function mockTransactionId(orderNo: string): string {
