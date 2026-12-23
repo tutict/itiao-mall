@@ -2,7 +2,13 @@
 
 更新：2026-12-22。隔离环境全量门禁 12/12 通过（含活服务 4 项，证据 `20261222-170840`）；相关改动已拆成 5 个提交推送到 `origin/codex/digital-resources`（`5e87b44`…`1a999a5`）。下一阶段以真实身份/收款（P0-5）、恢复演练、监控告警与 S3 兼容 Storage 为主；P0-1~P0-4、P0-7 已落地，详见 [下一步方向建议](next-direction.md) 第 10 节。
 
-## 2026-12-22 隔离环境全量门禁结果（当前状态）
+## 2026-12-23 四轴复核收尾（--quick 门禁）
+
+- 完成四轴 review 遗留项：T1–T3 并发/CAS/越权/补偿测试、S2 退款 PROCESSING 补偿扫描（`RunRefundCompensationLoop`，默认 1 分钟扫描、2 分钟 stale 门槛；裁决接口对 PROCESSING 的 APPROVE 用同一 `refund_no` 幂等重放）、S4 公开评价改用 `PublicProductReview`（不再返回 `order_item_id`）、M5 履约/退款文本长度校验（迁移 **0010** CHECK + service 校验 + 前端 maxLength 对齐）、M2 前端状态谓词与退款「已结束」筛选补 `REJECTED/FAILED`、M4 退款两页抽共享 `RefundBoard` 与 401 刷新重试收敛、M6 脚本抽 `scripts/lib/common.sh` 去掉硬编码用户名路径并统一 `-n` 逻辑库清理。
+- `--quick` 隔离门禁证据 `.workbuddy/gate-evidence/20261223-142536/`：**exit 0，已执行 8/8 通过**（活服务 4 项按 `--quick` 跳过），耗时 1994.8s，迁移版本 10；Go **PASS=772 / SKIP=0**；`verify-guards.py` **M1–M114 全部抓住**；govulncheck 0；生成物无漂移；前端 client 单测 14/14、`tsc --noEmit`、`biome check` 通过。
+- 进一步验证（活服务 4 项：security-probe / acceptance-app / module-smoke / perf 门禁）待下次全量 `gate-isolation.sh run` 补跑。
+
+## 2026-12-22 隔离环境全量门禁结果（历史）
 
 - 入口：`bash scripts/gate-isolation.sh run`（重建 `itiao_gate`、校验隔离标记/env、构建、迁移、`expo export`、起服务、跑 `check-all.sh`、写证据、结束停服务）。
 - 证据：`.workbuddy/gate-evidence/20261222-170840/`（`evidence.json`、`summary.md`、`check-all.log` 等）；候选 commit `afe3de7f…` + 未提交改动 96 个文件（工作树摘要 `d2da2b3b…`），这批改动随后已切成 5 个提交（`5e87b44`、`3f2c9ee`、`ac57d44`、`da2c3ab`、`1a999a5`）推送到 `origin/codex/digital-resources`；隔离库 `itiao_gate@localhost:25432`、Redis DB 15、`APP_ENV=dev`、迁移版本 8；耗时 1934.1s；退出码 0。
@@ -30,7 +36,7 @@ Docker Desktop 已尝试启动，但 Linux 引擎管道不可用。迁移、数�
 
 | 顺序 | 工作 | 依赖 | 可验收结果 |
 | --- | --- | --- | --- |
-| 1 | 恢复隔离验收环境并建立候选版本记录 | 可用 PostgreSQL、Redis、ClamAV、浏览器与私有存储目录 | 从干净检出安装；迁移 0001–0009 成功；`scripts/check-all.sh` 全部执行，数据库测试 SKIP=0；记录提交号、配置、日志与结果 |
+| 1 | 恢复隔离验收环境并建立候选版本记录 | 可用 PostgreSQL、Redis、ClamAV、浏览器与私有存储目录 | 从干净检出安装；迁移 0001–0010 成功；`scripts/check-all.sh` 全部执行，数据库测试 SKIP=0；记录提交号、配置、日志与结果 |
 | 2 | 接入真实登录和支付 provider | 开放平台/商户资质、应用标识、商户号、证书与回调域名 | 生产启动校验通过；登录失败与角色边界验证；支付创建、签名/解密、金额与商户绑定、重复/乱序通知均有回归；真实环境完成最小交易 |
 | 3 | 交付可操作的退款闭环 | 真实支付 provider 与退款权限设计（申请/裁决/幂等/驳回恢复/撤权已用 mock provider 落地并验证，见 [下一步方向建议](next-direction.md) 第 10 节） | 退款申请、幂等、状态查询/通知、失败重试和管理员审计可用；退款确认、订单 REFUNDED、权益撤销同事务；退款后已签发票据也不能下载 |
 | 4 | 验收资源链路与恢复能力 | 前三项、可监控存储和扫描器 | 上传→扫描→审核→领取/支付→下载→退款撤权端到端通过；跨商户/扫描异常/存储满/CAS 冲突有回归；在独立目标完成一次 DB+文件恢复并记录耗时 |

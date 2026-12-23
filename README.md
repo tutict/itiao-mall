@@ -109,7 +109,7 @@ apps/app/                     Expo 多端应用（App + Web）
 packages/api-contract/        从 OpenAPI 生成的 TypeScript 类型
 services/api/                 Go API 服务
   cmd/api/                    serve / migrate / version / healthcheck
-  db/migrations/              内嵌 goose 迁移（0001–0009）
+  db/migrations/              内嵌 goose 迁移（0001–0010）
   db/queries/                 sqlc 查询源文件
   internal/httpapi/           接口、中间件、路由策略表与生成的服务端契约
   internal/service/           认证、商品、订单、地址、履约退款、评价收藏、资源等业务事务
@@ -229,7 +229,7 @@ export RESOURCE_STORAGE_ROOT='.tmp/gate-resources/manual'
 bash scripts/check-all.sh
 ```
 
-12 项检查覆盖：变异残留自检、隔离环境校验、gofmt 与 go vet、生成物漂移、Go 测试、压测比对单测、变异验证（M1–M100）、依赖漏洞、性能门禁验证、安全探针、用户端端到端验收、模块化冒烟。
+12 项检查覆盖：变异残留自检、隔离环境校验、gofmt 与 go vet、生成物漂移、Go 测试、压测比对单测、变异验证（M1–M114）、依赖漏洞、性能门禁验证、安全探针、用户端端到端验收、模块化冒烟。
 
 几个判定口径：
 
@@ -252,7 +252,13 @@ bash scripts/verify-perf-gate.sh               # 注入延迟，验证门禁能�
 
 压测会重置并填充测试数据库（默认取 `DATABASE_URL` 指向的库，可用 `LOADTEST_PG_DB` 覆盖），只能针对隔离环境运行；基线不能跨机器直接比较，换环境后需重新记录。冒烟场景覆盖收藏 / 评价幂等与聚合评分；负载场景包含 `review_read`（匿名读评价 15/s）与 `favorite_write`（登录用户收藏 / 列表 / 取消 5/s）。容量曲线、噪声判据和剖析过程见 [容量探底](docs/capacity-probe.md)、[资源耗尽加固](docs/resource-hardening.md) 与 [pprof 用法](docs/profiling.md)。
 
-### 最近一次验证（2026-12-22）
+### 最近一次验证（2026-12-23，--quick）
+
+- **隔离环境 `--quick` 门禁**（`bash scripts/gate-isolation.sh run --quick`）：**exit 0，已执行 8/8 通过**（活服务 4 项按 `--quick` 跳过），耗时 1994.8s；证据在 `.workbuddy/gate-evidence/20261223-142536/`。隔离环境为 `itiao_gate@localhost:25432`、Redis DB 15、迁移版本 10。
+- **Go 测试**：`PASS=772 / SKIP=0 / FAIL=0`（下限 380）；变异体 M1–M114（新增 M101–M114）全部被指定测试抓住；`govulncheck` 0 条可达漏洞；生成物无漂移。
+- **前端**：`node --test apps/app/src/api/client.resources.test.mjs` 14/14；`tsc --noEmit` 与 `biome check` 通过。
+
+### 历史验证（2026-12-22）
 
 - **隔离环境全量门禁**（`bash scripts/gate-isolation.sh run`）：**exit 0，12/12 全部通过，耗时 1934.1s**；证据在 `.workbuddy/gate-evidence/20261222-170840/`（`check-all.log`、`evidence.json`、`summary.md`）。隔离环境为 `itiao_gate@localhost:25432`、Redis DB 15、迁移版本 8。
 - **Go 测试**：`PASS=758 / SKIP=0 / FAIL=0`（下限 380）；变异体 M1–M100 全部被指定测试抓住；`govulncheck` 0 条可达漏洞；生成物无漂移。
