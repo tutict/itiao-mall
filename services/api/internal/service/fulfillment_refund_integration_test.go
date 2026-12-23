@@ -648,3 +648,139 @@ func TestHandleNotify_DoesNotReopenRefundingOrder(t *testing.T) {
 		t.Fatalf("payment_events 条数 = %d，want 1（被拒回调的事件必须随事务回滚）", events)
 	}
 }
+
+// errorRefundProvider 模拟渠道调用出错（超时/断连）：与「明确失败 Success=false」不同，
+// 结果未知，钱可能已经退了。
+type errorRefundProvider struct {
+	*payment.Mock
+	calls int
+}
+
+func (p *errorRefundProvider) Refund(context.Context, payment.RefundInput) (payment.RefundOutput, error) {
+	p.calls++
+	return payment.RefundOutput{}, errors.New("upstream timeout")
+}
+
+// 渠道调用出错（结果未知）不能当失败：退款单必须保持 PROCESSING、订单保持 REFUNDING，
+// 否则用户再次申请会拿到新的 refund_no，渠道侧可能二次退款。
+func TestRefund_ProviderErrorKeepsProcessing(t *testing.T) {
+	provider := &errorRefundProvider{Mock: payment.NewMock()}
+	svc, pool := newTestServiceWithPayment(t, provider)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 10)
+	cleanupOrdersForUser(t, pool, userID)
+	merchantID := merchantIDForSku(t, pool, skuID)
+
+	order, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, order)
+	refund, err := svc.RequestOrderRefund(ctx, userID, order.Order.ID, "渠道超时")
+	if err != nil {
+		t.Fatalf("申请退款失败: %v", err)
+	}
+
+	if _, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "APPROVE", ""); err == nil {
+		t.Fatal("渠道调用出错时同意退款应返回错误（结果未知），不能当成成功")
+	}
+	if provider.calls != 1 {
+		t.Fatalf("渠道退款调用次数 = %d，want 1", provider.calls)
+	}
+
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM order_refunds WHERE id = $1`, refund.ID).Scan(&status); err != nil {
+		t.Fatalf("查询退款单状态失败: %v", err)
+	}
+	if status != string(domain.RefundProcessing) {
+		t.Fatalf("渠道出错后退款单状态 = %s，want PROCESSING", status)
+	}
+	got, err := svc.GetOrderRefund(ctx, userID, order.Order.ID)
+	if err != nil || got.Status != string(domain.RefundProcessing) {
+		t.Fatalf("渠道出错后读取退款单 = (%+v, %v)，want PROCESSING", got, err)
+	}
+	if gotOrder := orderDetail(t, svc, userID, order.Order.ID).Order.Status; gotOrder != string(domain.OrderRefunding) {
+		t.Fatalf("渠道出错后订单状态 = %s，want REFUNDING（不能恢复成可再次申请）", gotOrder)
+	}
+	// 再次裁决不得进入渠道：PROCESSING 不是可同意状态，状态机直接拒绝。
+	if _, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "APPROVE", ""); !errors.Is(err, domain.ErrInvalidTransition) {
+		t.Fatalf("PROCESSING 重复裁决错误 = %v，want ErrInvalidTransition", err)
+	}
+	if provider.calls != 1 {
+		t.Fatalf("重复裁决不应再次调用渠道，calls = %d", provider.calls)
+	}
+}
+
+// 同一数字资源重复购买：退后一单时，前一单仍已支付的权益不能被误撤；
+// 两单都退完后，权益必须被撤销。
+func TestRefund_RepeatPurchaseKeepsEntitlementForOtherPaidOrder(t *testing.T) {
+	svc, pool := newTestService(t)
+	ctx := context.Background()
+	merchantID := insertUser(t, pool, "merchant")
+	userID := insertUser(t, pool, "user")
+	if _, err := pool.Exec(ctx, `INSERT INTO merchant_profiles (user_id, shop_name, status)
+		VALUES ($1, '重复购买测试店铺', 'APPROVED')`, merchantID); err != nil {
+		t.Fatalf("准备商户入驻资料失败: %v", err)
+	}
+	skuID, resourceID := seedDigitalResourceFixture(t, pool, merchantID, userID, 0)
+	cleanupOrdersForUser(t, pool, userID)
+	t.Cleanup(func() {
+		c, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		_, _ = pool.Exec(c, `DELETE FROM resources_items WHERE sku_id = $1`, skuID)
+		_, _ = pool.Exec(c, `DELETE FROM merchant_profiles WHERE user_id = $1`, merchantID)
+	})
+
+	first, err := svc.CreateResourceOrder(ctx, userID, resourceID, uuid.NewString())
+	if err != nil {
+		t.Fatalf("第一笔数字资源下单失败: %v", err)
+	}
+	payOrder(t, svc, first)
+	second, err := svc.CreateResourceOrder(ctx, userID, resourceID, uuid.NewString())
+	if err != nil {
+		t.Fatalf("第二笔数字资源下单失败: %v", err)
+	}
+	payOrder(t, svc, second)
+	if first.Order.ID == second.Order.ID {
+		t.Fatal("两笔购买不应是同一订单")
+	}
+
+	// 退后一单（B）：权益的 order_id 已被 B 覆盖，但 A 仍已支付，权益必须保留并指回 A。
+	refundSecond, err := svc.RequestOrderRefund(ctx, userID, second.Order.ID, "买重了")
+	if err != nil {
+		t.Fatalf("第二单申请退款失败: %v", err)
+	}
+	doneSecond, err := svc.ReviewMerchantRefund(ctx, merchantID, refundSecond.ID, "APPROVE", "")
+	if err != nil || doneSecond.Status != string(domain.RefundSucceeded) {
+		t.Fatalf("第二单同意退款 = (%+v, %v)，want SUCCEEDED", doneSecond, err)
+	}
+	var entOrderID string
+	var revoked bool
+	if err := pool.QueryRow(ctx, `SELECT order_id, revoked_at IS NOT NULL FROM resources_entitlements
+		WHERE resource_id = $1 AND user_id = $2`, resourceID, userID).Scan(&entOrderID, &revoked); err != nil {
+		t.Fatalf("查询数字资源权益失败: %v", err)
+	}
+	if revoked {
+		t.Fatal("退后一单（B）后把仍已支付前一单（A）的权益撤掉了")
+	}
+	if entOrderID != first.Order.ID {
+		t.Fatalf("权益 order_id = %s，want 重新指向仍已支付的 %s", entOrderID, first.Order.ID)
+	}
+
+	// 再退前一单（A）：此时没有其他有效订单，权益必须撤销。
+	refundFirst, err := svc.RequestOrderRefund(ctx, userID, first.Order.ID, "也退掉")
+	if err != nil {
+		t.Fatalf("第一单申请退款失败: %v", err)
+	}
+	doneFirst, err := svc.ReviewMerchantRefund(ctx, merchantID, refundFirst.ID, "APPROVE", "")
+	if err != nil || doneFirst.Status != string(domain.RefundSucceeded) {
+		t.Fatalf("第一单同意退款 = (%+v, %v)，want SUCCEEDED", doneFirst, err)
+	}
+	if err := pool.QueryRow(ctx, `SELECT revoked_at IS NOT NULL FROM resources_entitlements
+		WHERE resource_id = $1 AND user_id = $2`, resourceID, userID).Scan(&revoked); err != nil {
+		t.Fatalf("查询数字资源权益失败: %v", err)
+	}
+	if !revoked {
+		t.Fatal("两单都已退款后数字资源权益必须被撤销")
+	}
+}

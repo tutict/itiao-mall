@@ -274,9 +274,12 @@ func (s *Service) resumeOrderAfterRefund(ctx context.Context, q *repo.Queries, r
 //	① 事务：退款单 REQUESTED → PROCESSING（裁决落盘，记 reviewed_by）
 //	② 事务外：调用渠道退款（外部 IO 不能拿着数据库事务做）
 //	③ 事务：成功 → 退款单 SUCCEEDED + 订单 REFUNDING → REFUNDED（触发器同事务撤销数字资源权益）；
-//	        失败 → 退款单 FAILED + 订单恢复到申请前状态。
+//	        渠道明确失败（Success=false 且无 error）→ 退款单 FAILED + 订单恢复到申请前状态；
+//	        渠道调用出错（超时/5xx/断连，结果未知）→ 不落终态、不恢复订单，退款单保持 PROCESSING、
+//	        订单保持 REFUNDING，并向上返回错误（绝不能当失败处理，否则用户再申请会拿到新的
+//	        refund_no，渠道可能二次退款）。
 //
-// 注：②成功后若进程在③之前崩溃，退款单会停在 PROCESSING。渠道侧以 refund_no 作幂等键，
+// 注：②成功后或出错后若没有后续重试，退款单会停在 PROCESSING。渠道侧以 refund_no 作幂等键，
 // 重试同一张退款单不会重复退款；自动补偿扫描（PROCESSING 超时重查）尚未实现。
 func (s *Service) approveRefund(ctx context.Context, actorID string, refund repo.OrderRefund) (*repo.OrderRefund, error) {
 	// ---- ① 裁决落盘 ----
@@ -322,7 +325,16 @@ func (s *Service) approveRefund(ctx context.Context, actorID string, refund repo
 	if provider == "" {
 		provider = s.Payment.Name()
 	}
-	succeeded := refundErr == nil && out.Success
+	// 渠道调用本身出错 ≠ 渠道明确失败。provider.go 的契约写明：
+	// Success=false 才是"渠道明确拒绝/失败（不是网络错误）"，error 表示结果未知
+	// （超时/5xx/断连，钱可能已经退了）。结果未知时若标 FAILED 并恢复订单，
+	// 用户可重新申请拿到新的 refund_no，渠道侧可能二次退款 —— 所以保持 PROCESSING。
+	if refundErr != nil {
+		s.Logger().Warn("渠道退款调用出错，结果未知；退款单保持 PROCESSING，待同 refund_no 重试",
+			"refund_no", processing.RefundNo, "order_no", order.OrderNo, "err", refundErr)
+		return nil, fmt.Errorf("渠道退款调用失败，结果未知，退款单保持处理中: %w", refundErr)
+	}
+	succeeded := out.Success
 
 	// ---- ③ 结果落盘（与订单状态同一事务）----
 	finalTx, err := s.Pool.Begin(ctx)
@@ -354,11 +366,7 @@ func (s *Service) approveRefund(ctx context.Context, actorID string, refund repo
 		return &done, nil
 	}
 
-	// 渠道失败（含明确拒绝与调用错误）：退款单记 FAILED，订单恢复申请前状态。
-	if refundErr != nil {
-		s.Logger().Warn("渠道退款调用失败，退款单记为 FAILED",
-			"refund_no", processing.RefundNo, "order_no", order.OrderNo, "err", refundErr)
-	}
+	// 渠道明确失败（Success=false）：退款单记 FAILED，订单恢复申请前状态。
 	failed, err := fq.FinishRefundFailed(ctx, repo.FinishRefundFailedParams{
 		Provider:         provider,
 		ProviderRefundID: out.ProviderRefundID,

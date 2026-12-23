@@ -109,7 +109,7 @@ apps/app/                     Expo 多端应用（App + Web）
 packages/api-contract/        从 OpenAPI 生成的 TypeScript 类型
 services/api/                 Go API 服务
   cmd/api/                    serve / migrate / version / healthcheck
-  db/migrations/              内嵌 goose 迁移（0001–0008）
+  db/migrations/              内嵌 goose 迁移（0001–0009）
   db/queries/                 sqlc 查询源文件
   internal/httpapi/           接口、中间件、路由策略表与生成的服务端契约
   internal/service/           认证、商品、订单、地址、履约退款、评价收藏、资源等业务事务
