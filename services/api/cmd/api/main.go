@@ -181,15 +181,19 @@ func runServe(cfg *config.Config, logger *slog.Logger) error {
 		payProvider = payment.NewMock()
 	}
 
-	// 超时关单 worker（P0-1）：周期扫描超过 expires_at 仍待支付的订单，
-	// 走唯一状态入口 CAS 取消并释放预占库存。只依赖 PG，挂在服务级 ctx 上随服务退出。
-	// 与支付回调并发时靠 CAS 裁决：回调赢则订单 PAID，worker 跳过；worker 赢则回调回 Handled=false。
-	expirySvc := service.New(service.Deps{
-		Q:      repo.New(pool),
-		Pool:   pool,
-		Logger: logger,
+	// 后台 worker：超时关单（P0-1）与退款 PROCESSING 补偿（S2）。
+	// 都只依赖 PG/支付接口，挂在服务级 ctx 上随服务退出。
+	//
+	// 退款补偿必须带上 payProvider：它要用同一 refund_no 幂等重放渠道退款
+	// （渠道调用出错或本地落盘前中断时，退款单会停在 PROCESSING 没有别的推进入口）。
+	bgSvc := service.New(service.Deps{
+		Q:       repo.New(pool),
+		Pool:    pool,
+		Payment: payProvider,
+		Logger:  logger,
 	})
-	go expirySvc.RunOrderExpiryLoop(ctx, 30*time.Second)
+	go bgSvc.RunOrderExpiryLoop(ctx, 30*time.Second)
+	go bgSvc.RunRefundCompensationLoop(ctx, time.Minute, 2*time.Minute)
 
 	// ---------- 模块化地基 ----------
 	//

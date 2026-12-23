@@ -141,8 +141,8 @@ func TestReview_CreateRulesAndAggregates(t *testing.T) {
 	if page.Total != 2 || len(page.Items) != 2 || page.RatingAvg != 3.5 {
 		t.Fatalf("评价聚合不对: total=%d len=%d avg=%v", page.Total, len(page.Items), page.RatingAvg)
 	}
-	if page.Items[0].Rating != 2 || page.Items[0].OrderItemID != item2 || page.Items[0].SkuName == "" {
-		t.Fatalf("评价应按最新在前: first=%+v", page.Items[0])
+	if page.Items[0].Rating != 2 || page.Items[0].OrderItemID != "" || page.Items[0].SkuName == "" {
+		t.Fatalf("公开评价应按最新在前，且不带内部 order_item_id: first=%+v", page.Items[0])
 	}
 	if page.Items[1].Rating != 5 || page.Items[1].Content != "很好用" {
 		t.Fatalf("第二条评价不对: %+v", page.Items[1])

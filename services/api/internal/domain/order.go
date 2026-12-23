@@ -71,13 +71,3 @@ func (s OrderStatus) TransitionTo(next OrderStatus) (OrderStatus, error) {
 	}
 	return next, nil
 }
-
-// 库存预占释放的时机取决于状态流转，这里显式声明，避免散落在 service 里。
-//
-//	进入 CANCELLED：释放预占
-//	进入 PAID：预占转为实扣
-//
-// CancelReleasesStock 判断流转到该状态是否需要释放库存预占。
-func (s OrderStatus) CancelReleasesStock() bool {
-	return s == OrderCancelled
-}

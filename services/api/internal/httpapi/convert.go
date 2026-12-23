@@ -383,6 +383,23 @@ func toGenProductReview(v service.ReviewView) gen.ProductReview {
 	return out
 }
 
+// toGenPublicProductReview 把公开评价列表条目翻成契约类型：刻意不含 order_item_id
+// （匿名可读的读模型不暴露其他用户的订单明细主键）。空 sku_name 省略。
+func toGenPublicProductReview(v service.ReviewView) gen.PublicProductReview {
+	out := gen.PublicProductReview{
+		Id:        toUUID(v.ID),
+		ProductId: toUUID(v.ProductID),
+		Rating:    v.Rating,
+		Content:   v.Content,
+		CreatedAt: v.CreatedAt,
+	}
+	if v.SkuName != "" {
+		s := v.SkuName
+		out.SkuName = &s
+	}
+	return out
+}
+
 // toGenOrderRefund 把退款单翻成契约类型。空串/零值省略，与非必填字段的约定一致。
 func toGenOrderRefund(r repo.OrderRefund) gen.OrderRefund {
 	out := gen.OrderRefund{

@@ -254,7 +254,8 @@ paths:
       operationId: listProductReviews
       summary: 商品评价列表（公开）
       description: |
-        按创建时间倒序分页返回该商品的评价。不暴露评价人身份（无 user_id / 昵称）。
+        按创建时间倒序分页返回该商品的评价。不暴露评价人身份（无 user_id / 昵称），
+        也不返回 `order_item_id` 等内部业务主键（items 是 `PublicProductReview`）。
         `total` 即该商品的评价总数，`rating_avg` 为平均分（无评价时为 0）。
       tags: [reviews]
       security: []
@@ -1712,8 +1713,13 @@ paths:
       parameters:
         - name: status
           in: query
+          description: 按退款单状态筛选，可传多个（逗号分隔，如 `SUCCEEDED,REJECTED,FAILED` 即「已结束」）。
+          style: form
+          explode: false
           schema:
-            $ref: '#/components/schemas/OrderRefundStatus'
+            type: array
+            items:
+              $ref: '#/components/schemas/OrderRefundStatus'
         - name: page
           in: query
           schema: { type: integer, minimum: 1, default: 1 }
@@ -1761,8 +1767,13 @@ paths:
       parameters:
         - name: status
           in: query
+          description: 按退款单状态筛选，可传多个（逗号分隔，如 `SUCCEEDED,REJECTED,FAILED` 即「已结束」）。
+          style: form
+          explode: false
           schema:
-            $ref: '#/components/schemas/OrderRefundStatus'
+            type: array
+            items:
+              $ref: '#/components/schemas/OrderRefundStatus'
         - name: page
           in: query
           schema: { type: integer, minimum: 1, default: 1 }
@@ -3106,6 +3117,7 @@ components:
     # ---- 评价与收藏（P0-7）----
     ProductReview:
       type: object
+      description: 创建评价响应与订单详情里的评价（带 `order_item_id`，供前端对应到已评明细）。
       required: [id, order_item_id, product_id, rating, content, created_at]
       properties:
         id:
@@ -3131,6 +3143,33 @@ components:
           type: string
           format: date-time
 
+    PublicProductReview:
+      type: object
+      description: |
+        匿名公开评价列表里的条目。刻意不含 `order_item_id`（其他用户的订单明细主键）
+        与任何评价人身份 —— 公开读模型不暴露内部业务主键。
+      required: [id, product_id, rating, content, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        product_id:
+          type: string
+          format: uuid
+        rating:
+          type: integer
+          minimum: 1
+          maximum: 5
+        content:
+          type: string
+          maxLength: 1000
+        sku_name:
+          type: string
+          description: 购买时的规格名快照
+        created_at:
+          type: string
+          format: date-time
+
     ProductReviewPage:
       type: object
       required: [items, total, page, page_size, rating_avg]
@@ -3138,7 +3177,7 @@ components:
         items:
           type: array
           items:
-            $ref: '#/components/schemas/ProductReview'
+            $ref: '#/components/schemas/PublicProductReview'
         total:
           type: integer
         page:

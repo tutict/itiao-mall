@@ -28,7 +28,9 @@ type ReviewInput struct {
 }
 
 // ReviewView 是评价在传输层的完整展示形态。
-//   - OrderItemID / ProductID 在创建时由调用方/明细归属补齐；
+//   - OrderItemID 只在创建响应与订单详情里填充（供前端按明细标记已评）；
+//     公开评价列表不填 —— 匿名读模型不返回其他用户的订单明细主键；
+//   - ProductID 在创建时由调用方/明细归属补齐；
 //   - SkuName 是下单时的规格名快照（order_items.title_snapshot）；
 //   - 刻意不含 UserID：对外的评价列表不暴露评价人身份。
 type ReviewView struct {
@@ -139,14 +141,14 @@ func (s *Service) ListProductReviews(ctx context.Context, productID string, page
 
 	items := make([]ReviewView, 0, len(rows))
 	for _, r := range rows {
+		// 刻意不填 OrderItemID：这是匿名可读的公开列表，不暴露其他用户的订单明细主键。
 		items = append(items, ReviewView{
-			ID:          r.ID,
-			OrderItemID: r.OrderItemID,
-			ProductID:   productID,
-			Rating:      int(r.Rating),
-			Content:     r.Content,
-			SkuName:     r.SkuName,
-			CreatedAt:   r.CreatedAt.Time,
+			ID:        r.ID,
+			ProductID: productID,
+			Rating:    int(r.Rating),
+			Content:   r.Content,
+			SkuName:   r.SkuName,
+			CreatedAt: r.CreatedAt.Time,
 		})
 	}
 	return &ProductReviewPageView{Items: items, Total: stats.Total, RatingAvg: stats.AverageRating}, nil

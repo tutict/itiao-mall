@@ -1031,7 +1031,7 @@ type ProductPage struct {
 	Total    int              `json:"total"`
 }
 
-// ProductReview defines model for ProductReview.
+// ProductReview 创建评价响应与订单详情里的评价（带 `order_item_id`，供前端对应到已评明细）。
 type ProductReview struct {
 	Content     string             `json:"content"`
 	CreatedAt   time.Time          `json:"created_at"`
@@ -1052,11 +1052,11 @@ type ProductReviewDecision string
 
 // ProductReviewPage defines model for ProductReviewPage.
 type ProductReviewPage struct {
-	Items     []ProductReview `json:"items"`
-	Page      int             `json:"page"`
-	PageSize  int             `json:"page_size"`
-	RatingAvg float64         `json:"rating_avg"`
-	Total     int             `json:"total"`
+	Items     []PublicProductReview `json:"items"`
+	Page      int                   `json:"page"`
+	PageSize  int                   `json:"page_size"`
+	RatingAvg float64               `json:"rating_avg"`
+	Total     int                   `json:"total"`
 }
 
 // ProductReviewRequest defines model for ProductReviewRequest.
@@ -1106,6 +1106,19 @@ type ProductSummary struct {
 
 // ProductSummaryStatus defines model for ProductSummary.Status.
 type ProductSummaryStatus string
+
+// PublicProductReview 匿名公开评价列表里的条目。刻意不含 `order_item_id`（其他用户的订单明细主键）
+// 与任何评价人身份 —— 公开读模型不暴露内部业务主键。
+type PublicProductReview struct {
+	Content   string             `json:"content"`
+	CreatedAt time.Time          `json:"created_at"`
+	Id        openapi_types.UUID `json:"id"`
+	ProductId openapi_types.UUID `json:"product_id"`
+	Rating    int                `json:"rating"`
+
+	// SkuName 购买时的规格名快照
+	SkuName *string `json:"sku_name,omitempty"`
+}
 
 // PutCartItemRequest defines model for PutCartItemRequest.
 type PutCartItemRequest struct {
@@ -1371,9 +1384,10 @@ type ListProductsForReviewParams struct {
 
 // ListAdminRefundsParams defines parameters for ListAdminRefunds.
 type ListAdminRefundsParams struct {
-	Status   *OrderRefundStatus `form:"status,omitempty" json:"status,omitempty"`
-	Page     *int               `form:"page,omitempty" json:"page,omitempty"`
-	PageSize *int               `form:"page_size,omitempty" json:"page_size,omitempty"`
+	// Status 按退款单状态筛选，可传多个（逗号分隔，如 `SUCCEEDED,REJECTED,FAILED` 即「已结束」）。
+	Status   *[]OrderRefundStatus `form:"status,omitempty" json:"status,omitempty"`
+	Page     *int                 `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int                 `form:"page_size,omitempty" json:"page_size,omitempty"`
 }
 
 // ListFavoritesParams defines parameters for ListFavorites.
@@ -1399,9 +1413,10 @@ type ListMerchantProductsParams struct {
 
 // ListMerchantRefundsParams defines parameters for ListMerchantRefunds.
 type ListMerchantRefundsParams struct {
-	Status   *OrderRefundStatus `form:"status,omitempty" json:"status,omitempty"`
-	Page     *int               `form:"page,omitempty" json:"page,omitempty"`
-	PageSize *int               `form:"page_size,omitempty" json:"page_size,omitempty"`
+	// Status 按退款单状态筛选，可传多个（逗号分隔，如 `SUCCEEDED,REJECTED,FAILED` 即「已结束」）。
+	Status   *[]OrderRefundStatus `form:"status,omitempty" json:"status,omitempty"`
+	Page     *int                 `form:"page,omitempty" json:"page,omitempty"`
+	PageSize *int                 `form:"page_size,omitempty" json:"page_size,omitempty"`
 }
 
 // ListOrdersParams defines parameters for ListOrders.
@@ -2670,7 +2685,7 @@ func (siw *ServerInterfaceWrapper) ListAdminRefunds(w http.ResponseWriter, r *ht
 
 	// ------------- Optional query parameter "status" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {
@@ -3411,7 +3426,7 @@ func (siw *ServerInterfaceWrapper) ListMerchantRefunds(w http.ResponseWriter, r 
 
 	// ------------- Optional query parameter "status" -------------
 
-	err = runtime.BindQueryParameterWithOptions("form", true, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "string", Format: ""})
+	err = runtime.BindQueryParameterWithOptions("form", false, false, "status", r.URL.Query(), &params.Status, runtime.BindQueryParameterOptions{Type: "array", Format: ""})
 	if err != nil {
 		var requiredError *runtime.RequiredParameterError
 		if errors.As(err, &requiredError) {

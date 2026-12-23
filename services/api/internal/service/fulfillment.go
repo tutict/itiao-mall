@@ -6,11 +6,22 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/tutic/itiao-mall/services/api/internal/domain"
 	"github.com/tutic/itiao-mall/services/api/internal/repo"
+)
+
+// 与 docs/openapi/openapi.yaml 的字段上限对齐（ShipOrderRequest 50/64、RequestRefundRequest 500、
+// ReviewRefundRequest 500）。按字符数而非字节数计（中文一个字 3 字节）。
+// 迁移 0010 给对应列补了同口径的 CHECK：应用层给 400 文案，数据库层兜底防绕过。
+const (
+	maxShipCarrierRunes  = 50
+	maxTrackingNoRunes   = 64
+	maxRefundReasonRunes = 500
+	maxRejectReasonRunes = 500
 )
 
 // transitionOrderTx 是订单状态流转的唯一执行点（P0-1）。
@@ -140,6 +151,12 @@ func (s *Service) ShipOrder(ctx context.Context, merchantID, orderID, carrier, t
 	trackingNo = strings.TrimSpace(trackingNo)
 	if carrier == "" || trackingNo == "" {
 		return nil, domain.UserFacingf("请填写承运商与物流单号", domain.ErrValidation)
+	}
+	if utf8.RuneCountInString(carrier) > maxShipCarrierRunes {
+		return nil, domain.UserFacingf("承运商名称不能超过 50 个字", domain.ErrValidation)
+	}
+	if utf8.RuneCountInString(trackingNo) > maxTrackingNoRunes {
+		return nil, domain.UserFacingf("物流单号不能超过 64 个字", domain.ErrValidation)
 	}
 
 	tx, err := s.Pool.Begin(ctx)

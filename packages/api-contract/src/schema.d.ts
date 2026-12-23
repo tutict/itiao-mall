@@ -182,7 +182,8 @@ export interface paths {
         };
         /**
          * 商品评价列表（公开）
-         * @description 按创建时间倒序分页返回该商品的评价。不暴露评价人身份（无 user_id / 昵称）。
+         * @description 按创建时间倒序分页返回该商品的评价。不暴露评价人身份（无 user_id / 昵称），
+         *     也不返回 `order_item_id` 等内部业务主键（items 是 `PublicProductReview`）。
          *     `total` 即该商品的评价总数，`rating_avg` 为平均分（无评价时为 0）。
          */
         get: operations["listProductReviews"];
@@ -1994,6 +1995,7 @@ export interface components {
             page: number;
             page_size: number;
         };
+        /** @description 创建评价响应与订单详情里的评价（带 `order_item_id`，供前端对应到已评明细）。 */
         ProductReview: {
             /** Format: uuid */
             id: string;
@@ -2008,8 +2010,24 @@ export interface components {
             /** Format: date-time */
             created_at: string;
         };
+        /**
+         * @description 匿名公开评价列表里的条目。刻意不含 `order_item_id`（其他用户的订单明细主键）
+         *     与任何评价人身份 —— 公开读模型不暴露内部业务主键。
+         */
+        PublicProductReview: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            product_id: string;
+            rating: number;
+            content: string;
+            /** @description 购买时的规格名快照 */
+            sku_name?: string;
+            /** Format: date-time */
+            created_at: string;
+        };
         ProductReviewPage: {
-            items: components["schemas"]["ProductReview"][];
+            items: components["schemas"]["PublicProductReview"][];
             total: number;
             page: number;
             page_size: number;
@@ -3861,7 +3879,8 @@ export interface operations {
     listMerchantRefunds: {
         parameters: {
             query?: {
-                status?: components["schemas"]["OrderRefundStatus"];
+                /** @description 按退款单状态筛选，可传多个（逗号分隔，如 `SUCCEEDED,REJECTED,FAILED` 即「已结束」）。 */
+                status?: components["schemas"]["OrderRefundStatus"][];
                 page?: number;
                 page_size?: number;
             };
@@ -3913,7 +3932,8 @@ export interface operations {
     listAdminRefunds: {
         parameters: {
             query?: {
-                status?: components["schemas"]["OrderRefundStatus"];
+                /** @description 按退款单状态筛选，可传多个（逗号分隔，如 `SUCCEEDED,REJECTED,FAILED` 即「已结束」）。 */
+                status?: components["schemas"]["OrderRefundStatus"][];
                 page?: number;
                 page_size?: number;
             };

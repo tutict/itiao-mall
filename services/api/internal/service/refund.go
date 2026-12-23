@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -47,6 +48,9 @@ func (s *Service) RequestOrderRefund(ctx context.Context, userID, orderID, reaso
 	reason = strings.TrimSpace(reason)
 	if reason == "" {
 		return nil, domain.UserFacingf("请填写退款原因", domain.ErrValidation)
+	}
+	if utf8.RuneCountInString(reason) > maxRefundReasonRunes {
+		return nil, domain.UserFacingf("退款原因不能超过 500 个字", domain.ErrValidation)
 	}
 
 	tx, err := s.Pool.Begin(ctx)
@@ -131,11 +135,12 @@ func (s *Service) GetOrderRefund(ctx context.Context, userID, orderID string) (*
 }
 
 // ListMerchantRefunds 商户查看自己店铺的退款单。
-func (s *Service) ListMerchantRefunds(ctx context.Context, merchantID, status string, page, pageSize int32) ([]repo.OrderRefund, int64, error) {
+// statuses 为空表示不过滤；可传多个（如「已结束」= SUCCEEDED,REJECTED,FAILED）。
+func (s *Service) ListMerchantRefunds(ctx context.Context, merchantID string, statuses []string, page, pageSize int32) ([]repo.OrderRefund, int64, error) {
 	lim, off := normalizePage(page, pageSize)
 	params := repo.ListRefundsForMerchantParams{
 		MerchantID: merchantID,
-		Status:     normalizeSearch(status),
+		Statuses:   normalizeRefundStatuses(statuses),
 		Lim:        lim,
 		Off:        off,
 	}
@@ -144,7 +149,7 @@ func (s *Service) ListMerchantRefunds(ctx context.Context, merchantID, status st
 		return nil, 0, fmt.Errorf("查询商户退款单失败: %w", err)
 	}
 	total, err := s.Q.CountRefundsForMerchant(ctx, repo.CountRefundsForMerchantParams{
-		MerchantID: merchantID, Status: params.Status,
+		MerchantID: merchantID, Statuses: params.Statuses,
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("统计商户退款单数失败: %w", err)
@@ -152,12 +157,12 @@ func (s *Service) ListMerchantRefunds(ctx context.Context, merchantID, status st
 	return refunds, total, nil
 }
 
-// ListAdminRefunds 平台查看全部退款单（可裁决）。
-func (s *Service) ListAdminRefunds(ctx context.Context, status string, page, pageSize int32) ([]repo.OrderRefund, int64, error) {
+// ListAdminRefunds 平台查看全部退款单（可裁决）。statuses 口径同 ListMerchantRefunds。
+func (s *Service) ListAdminRefunds(ctx context.Context, statuses []string, page, pageSize int32) ([]repo.OrderRefund, int64, error) {
 	lim, off := normalizePage(page, pageSize)
-	statusFilter := normalizeSearch(status)
+	statusFilter := normalizeRefundStatuses(statuses)
 	refunds, err := s.Q.ListAllRefunds(ctx, repo.ListAllRefundsParams{
-		Status: statusFilter, Lim: lim, Off: off,
+		Statuses: statusFilter, Lim: lim, Off: off,
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("查询退款单列表失败: %w", err)
@@ -167,6 +172,20 @@ func (s *Service) ListAdminRefunds(ctx context.Context, status string, page, pag
 		return nil, 0, fmt.Errorf("统计退款单数失败: %w", err)
 	}
 	return refunds, total, nil
+}
+
+// normalizeRefundStatuses 清洗状态筛选：去空白、丢空串；全部为空时返回 nil（= 不过滤）。
+func normalizeRefundStatuses(statuses []string) []string {
+	var out []string
+	for _, st := range statuses {
+		if v := strings.TrimSpace(st); v != "" {
+			out = append(out, v)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // ReviewMerchantRefund 商户裁决自己订单的退款申请。
@@ -200,6 +219,9 @@ func (s *Service) ReviewAdminRefund(ctx context.Context, adminID, refundID, deci
 func (s *Service) reviewRefund(ctx context.Context, actorID string, refund repo.OrderRefund, decision, rejectReason string) (*repo.OrderRefund, error) {
 	decision = strings.ToUpper(strings.TrimSpace(decision))
 	rejectReason = strings.TrimSpace(rejectReason)
+	if utf8.RuneCountInString(rejectReason) > maxRejectReasonRunes {
+		return nil, domain.UserFacingf("驳回原因不能超过 500 个字", domain.ErrValidation)
+	}
 	cur := domain.RefundStatus(refund.Status)
 
 	switch decision {
@@ -213,6 +235,12 @@ func (s *Service) reviewRefund(ctx context.Context, actorID string, refund repo.
 		return s.rejectRefund(ctx, actorID, refund, rejectReason)
 
 	case refundDecisionApprove:
+		if cur == domain.RefundProcessing {
+			// 已同意并进入渠道退款，但结果没有落成终态（渠道调用出错、或落盘前进程中断）。
+			// 对 PROCESSING 的 APPROVE 语义是「用同一 refund_no 幂等重试」而不是 409：
+			// 渠道按 refund_no 去重，重放不会二次退钱；重试成功即落终态。
+			return s.retryProcessingRefund(ctx, refund)
+		}
 		if _, err := cur.TransitionTo(domain.RefundProcessing); err != nil {
 			return nil, domain.UserFacingf("退款申请当前状态不可同意", domain.ErrInvalidTransition)
 		}
@@ -280,7 +308,8 @@ func (s *Service) resumeOrderAfterRefund(ctx context.Context, q *repo.Queries, r
 //	        refund_no，渠道可能二次退款）。
 //
 // 注：②成功后或出错后若没有后续重试，退款单会停在 PROCESSING。渠道侧以 refund_no 作幂等键，
-// 重试同一张退款单不会重复退款；自动补偿扫描（PROCESSING 超时重查）尚未实现。
+// 重试同一张退款单不会重复退款 —— 补偿扫描（CompensateProcessingRefunds / RunRefundCompensationLoop）
+// 与裁决接口对 PROCESSING 的 APPROVE 重试都会用同一 refund_no 重放 ②③。
 func (s *Service) approveRefund(ctx context.Context, actorID string, refund repo.OrderRefund) (*repo.OrderRefund, error) {
 	// ---- ① 裁决落盘 ----
 	tx, err := s.Pool.Begin(ctx)
@@ -312,7 +341,42 @@ func (s *Service) approveRefund(ctx context.Context, actorID string, refund repo
 	if err := tx.Commit(ctx); err != nil {
 		return nil, fmt.Errorf("提交事务失败: %w", err)
 	}
+	return s.driveRefund(ctx, order, processing)
+}
 
+// retryProcessingRefund 对停在 PROCESSING 的退款单重放一次渠道退款：
+// 同一 refund_no 是渠道侧幂等键，重放不会二次退钱。用于补偿扫描与裁决接口的人工重试。
+// 重读退款单：并发重试可能已把它落成终态，此时按幂等直接返回当前状态。
+func (s *Service) retryProcessingRefund(ctx context.Context, refund repo.OrderRefund) (*repo.OrderRefund, error) {
+	cur, err := s.Q.GetRefundByID(ctx, refund.ID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, fmt.Errorf("查询退款单失败: %w", err)
+	}
+	if domain.RefundStatus(cur.Status) != domain.RefundProcessing {
+		if domain.RefundStatus(cur.Status).IsTerminal() {
+			return &cur, nil
+		}
+		return nil, domain.UserFacingf("只有处理中的退款单可以重试", domain.ErrInvalidTransition)
+	}
+	order, err := s.Q.GetOrderByID(ctx, cur.OrderID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, fmt.Errorf("查询退款关联订单失败: %w", err)
+	}
+	if domain.OrderStatus(order.Status) != domain.OrderRefunding {
+		return nil, fmt.Errorf("%w: 退款关联订单不在退款中状态（%s）", domain.ErrInvalidTransition, order.Status)
+	}
+	return s.driveRefund(ctx, order, cur)
+}
+
+// driveRefund 执行同意退款的 ②③ 两段：调渠道 + 把结果与订单状态同事务落盘。
+// 调用前退款单必须已是 PROCESSING、订单必须是 REFUNDING；以同一 refund_no 重放是幂等的。
+func (s *Service) driveRefund(ctx context.Context, order repo.Order, processing repo.OrderRefund) (*repo.OrderRefund, error) {
 	// ---- ② 渠道退款 ----
 	out, refundErr := s.Payment.Refund(ctx, payment.RefundInput{
 		OrderID:     order.ID,
@@ -352,7 +416,7 @@ func (s *Service) approveRefund(ctx context.Context, actorID string, refund repo
 		})
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return nil, domain.UserFacingf("退款单已不在处理中状态", domain.ErrInvalidTransition)
+				return s.finalizedRefund(ctx, processing.ID)
 			}
 			return nil, fmt.Errorf("记录退款成功失败: %w", err)
 		}
@@ -374,7 +438,7 @@ func (s *Service) approveRefund(ctx context.Context, actorID string, refund repo
 	})
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, domain.UserFacingf("退款单已不在处理中状态", domain.ErrInvalidTransition)
+			return s.finalizedRefund(ctx, processing.ID)
 		}
 		return nil, fmt.Errorf("记录退款失败失败: %w", err)
 	}
@@ -385,4 +449,87 @@ func (s *Service) approveRefund(ctx context.Context, actorID string, refund repo
 		return nil, fmt.Errorf("提交事务失败: %w", err)
 	}
 	return &failed, nil
+}
+
+// finalizedRefund 处理并发收口：渠道已返回但退款单已被并发请求（另一轮重试/审批）落成终态时，
+// 回读当前状态作为幂等结果，而不是把 CAS 失败当错误抛给调用方。
+func (s *Service) finalizedRefund(ctx context.Context, refundID string) (*repo.OrderRefund, error) {
+	cur, err := s.Q.GetRefundByID(ctx, refundID)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, domain.ErrNotFound
+		}
+		return nil, fmt.Errorf("查询退款单失败: %w", err)
+	}
+	if domain.RefundStatus(cur.Status) == domain.RefundProcessing {
+		return nil, domain.UserFacingf("退款单已不在处理中状态", domain.ErrInvalidTransition)
+	}
+	return &cur, nil
+}
+
+// CompensateProcessingRefunds 由后台 worker 周期调用：扫描进入 PROCESSING 早于
+// staleAfter 仍无终态的退款单（渠道调用出错、或渠道成功后本地落盘前进程中断/失败），
+// 用同一 refund_no 幂等重放渠道退款并落终态。返回本轮落成终态的笔数。
+// 单笔失败只记日志不阻断其余；渠道仍不可达的退款单保持 PROCESSING 等下一轮。
+func (s *Service) CompensateProcessingRefunds(ctx context.Context, staleAfter time.Duration, limit int32) (int, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	if staleAfter < 0 {
+		staleAfter = 0
+	}
+	cutoff := s.clock().Add(-staleAfter)
+	refunds, err := s.Q.ListStaleProcessingRefunds(ctx, repo.ListStaleProcessingRefundsParams{
+		ReviewedBefore: pgtypeTimestamptz(cutoff),
+		Lim:            limit,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("查询超时未完成退款单失败: %w", err)
+	}
+	done := 0
+	for _, r := range refunds {
+		out, rerr := s.retryProcessingRefund(ctx, r)
+		if rerr != nil {
+			if errors.Is(rerr, context.Canceled) {
+				return done, rerr
+			}
+			s.Logger().Error("退款补偿重试失败", "refund_id", r.ID, "refund_no", r.RefundNo, "err", rerr)
+			continue
+		}
+		if out != nil && out.Status != string(domain.RefundProcessing) {
+			done++
+			s.Logger().Info("退款补偿完成", "refund_id", r.ID, "refund_no", r.RefundNo, "status", out.Status)
+		}
+	}
+	return done, nil
+}
+
+// RunRefundCompensationLoop 是退款 PROCESSING 补偿扫描的后台循环，由 cmd 层用服务级 ctx 启动。
+// 超过 staleAfter 仍停在 PROCESSING 的退款单才会被重放，避免与刚发起、正在调渠道的请求抢跑。
+func (s *Service) RunRefundCompensationLoop(ctx context.Context, interval, staleAfter time.Duration) {
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	if staleAfter <= 0 {
+		staleAfter = 2 * time.Minute
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			n, err := s.CompensateProcessingRefunds(ctx, staleAfter, 50)
+			if err != nil {
+				if !errors.Is(err, context.Canceled) {
+					s.Logger().Error("退款补偿扫描失败", "err", err)
+				}
+				continue
+			}
+			if n > 0 {
+				s.Logger().Info("退款补偿扫描完成", "completed", n)
+			}
+		}
+	}
 }

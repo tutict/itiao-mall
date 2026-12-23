@@ -104,24 +104,34 @@ LIMIT 1;
 -- name: ListRefundsForMerchant :many
 SELECT * FROM order_refunds
 WHERE merchant_id = sqlc.arg('merchant_id')::uuid
-  AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
+  AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY(sqlc.narg('statuses')::text[]))
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('lim')::int OFFSET sqlc.arg('off')::int;
 
 -- name: CountRefundsForMerchant :one
 SELECT COUNT(*)::bigint FROM order_refunds
 WHERE merchant_id = sqlc.arg('merchant_id')::uuid
-  AND (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text);
+  AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY(sqlc.narg('statuses')::text[]));
 
 -- name: ListAllRefunds :many
 SELECT * FROM order_refunds
-WHERE (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text)
+WHERE (sqlc.narg('statuses')::text[] IS NULL OR status = ANY(sqlc.narg('statuses')::text[]))
 ORDER BY created_at DESC, id DESC
 LIMIT sqlc.arg('lim')::int OFFSET sqlc.arg('off')::int;
 
 -- name: CountAllRefunds :one
 SELECT COUNT(*)::bigint FROM order_refunds
-WHERE (sqlc.narg('status')::text IS NULL OR status = sqlc.narg('status')::text);
+WHERE (sqlc.narg('statuses')::text[] IS NULL OR status = ANY(sqlc.narg('statuses')::text[]));
+
+-- 补偿扫描候选：进入 PROCESSING 早于 reviewed_before 仍无终态的退款单
+-- （渠道调用出错、或渠道成功但本地落盘前进程中断）。由后台 worker 用同一 refund_no 幂等重放。
+-- name: ListStaleProcessingRefunds :many
+SELECT * FROM order_refunds
+WHERE status = 'PROCESSING'
+  AND reviewed_at IS NOT NULL
+  AND reviewed_at < sqlc.arg('reviewed_before')
+ORDER BY reviewed_at, id
+LIMIT sqlc.arg('lim')::int;
 
 -- 商户/平台裁决：REQUESTED → PROCESSING（同意，进入渠道退款）或 REJECTED（驳回）。
 -- name: BeginRefundProcessing :one

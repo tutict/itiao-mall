@@ -7,6 +7,8 @@ package repo
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const beginRefundProcessing = `-- name: BeginRefundProcessing :one
@@ -50,11 +52,11 @@ func (q *Queries) BeginRefundProcessing(ctx context.Context, arg BeginRefundProc
 
 const countAllRefunds = `-- name: CountAllRefunds :one
 SELECT COUNT(*)::bigint FROM order_refunds
-WHERE ($1::text IS NULL OR status = $1::text)
+WHERE ($1::text[] IS NULL OR status = ANY($1::text[]))
 `
 
-func (q *Queries) CountAllRefunds(ctx context.Context, status *string) (int64, error) {
-	row := q.db.QueryRow(ctx, countAllRefunds, status)
+func (q *Queries) CountAllRefunds(ctx context.Context, statuses []string) (int64, error) {
+	row := q.db.QueryRow(ctx, countAllRefunds, statuses)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -81,16 +83,16 @@ func (q *Queries) CountOrdersForMerchant(ctx context.Context, arg CountOrdersFor
 const countRefundsForMerchant = `-- name: CountRefundsForMerchant :one
 SELECT COUNT(*)::bigint FROM order_refunds
 WHERE merchant_id = $1::uuid
-  AND ($2::text IS NULL OR status = $2::text)
+  AND ($2::text[] IS NULL OR status = ANY($2::text[]))
 `
 
 type CountRefundsForMerchantParams struct {
-	MerchantID string  `json:"merchant_id"`
-	Status     *string `json:"status"`
+	MerchantID string   `json:"merchant_id"`
+	Statuses   []string `json:"statuses"`
 }
 
 func (q *Queries) CountRefundsForMerchant(ctx context.Context, arg CountRefundsForMerchantParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countRefundsForMerchant, arg.MerchantID, arg.Status)
+	row := q.db.QueryRow(ctx, countRefundsForMerchant, arg.MerchantID, arg.Statuses)
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -376,19 +378,19 @@ func (q *Queries) GetRefundByID(ctx context.Context, id string) (OrderRefund, er
 
 const listAllRefunds = `-- name: ListAllRefunds :many
 SELECT id, refund_no, order_id, merchant_id, user_id, amount_cents, reason, status, resume_status, reject_reason, provider, provider_refund_id, reviewed_by, reviewed_at, completed_at, created_at, updated_at FROM order_refunds
-WHERE ($1::text IS NULL OR status = $1::text)
+WHERE ($1::text[] IS NULL OR status = ANY($1::text[]))
 ORDER BY created_at DESC, id DESC
 LIMIT $3::int OFFSET $2::int
 `
 
 type ListAllRefundsParams struct {
-	Status *string `json:"status"`
-	Off    int32   `json:"off"`
-	Lim    int32   `json:"lim"`
+	Statuses []string `json:"statuses"`
+	Off      int32    `json:"off"`
+	Lim      int32    `json:"lim"`
 }
 
 func (q *Queries) ListAllRefunds(ctx context.Context, arg ListAllRefundsParams) ([]OrderRefund, error) {
-	rows, err := q.db.Query(ctx, listAllRefunds, arg.Status, arg.Off, arg.Lim)
+	rows, err := q.db.Query(ctx, listAllRefunds, arg.Statuses, arg.Off, arg.Lim)
 	if err != nil {
 		return nil, err
 	}
@@ -526,25 +528,79 @@ func (q *Queries) ListOrdersForMerchant(ctx context.Context, arg ListOrdersForMe
 const listRefundsForMerchant = `-- name: ListRefundsForMerchant :many
 SELECT id, refund_no, order_id, merchant_id, user_id, amount_cents, reason, status, resume_status, reject_reason, provider, provider_refund_id, reviewed_by, reviewed_at, completed_at, created_at, updated_at FROM order_refunds
 WHERE merchant_id = $1::uuid
-  AND ($2::text IS NULL OR status = $2::text)
+  AND ($2::text[] IS NULL OR status = ANY($2::text[]))
 ORDER BY created_at DESC, id DESC
 LIMIT $4::int OFFSET $3::int
 `
 
 type ListRefundsForMerchantParams struct {
-	MerchantID string  `json:"merchant_id"`
-	Status     *string `json:"status"`
-	Off        int32   `json:"off"`
-	Lim        int32   `json:"lim"`
+	MerchantID string   `json:"merchant_id"`
+	Statuses   []string `json:"statuses"`
+	Off        int32    `json:"off"`
+	Lim        int32    `json:"lim"`
 }
 
 func (q *Queries) ListRefundsForMerchant(ctx context.Context, arg ListRefundsForMerchantParams) ([]OrderRefund, error) {
 	rows, err := q.db.Query(ctx, listRefundsForMerchant,
 		arg.MerchantID,
-		arg.Status,
+		arg.Statuses,
 		arg.Off,
 		arg.Lim,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OrderRefund{}
+	for rows.Next() {
+		var i OrderRefund
+		if err := rows.Scan(
+			&i.ID,
+			&i.RefundNo,
+			&i.OrderID,
+			&i.MerchantID,
+			&i.UserID,
+			&i.AmountCents,
+			&i.Reason,
+			&i.Status,
+			&i.ResumeStatus,
+			&i.RejectReason,
+			&i.Provider,
+			&i.ProviderRefundID,
+			&i.ReviewedBy,
+			&i.ReviewedAt,
+			&i.CompletedAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStaleProcessingRefunds = `-- name: ListStaleProcessingRefunds :many
+SELECT id, refund_no, order_id, merchant_id, user_id, amount_cents, reason, status, resume_status, reject_reason, provider, provider_refund_id, reviewed_by, reviewed_at, completed_at, created_at, updated_at FROM order_refunds
+WHERE status = 'PROCESSING'
+  AND reviewed_at IS NOT NULL
+  AND reviewed_at < $1
+ORDER BY reviewed_at, id
+LIMIT $2::int
+`
+
+type ListStaleProcessingRefundsParams struct {
+	ReviewedBefore pgtype.Timestamptz `json:"reviewed_before"`
+	Lim            int32              `json:"lim"`
+}
+
+// 补偿扫描候选：进入 PROCESSING 早于 reviewed_before 仍无终态的退款单
+// （渠道调用出错、或渠道成功但本地落盘前进程中断）。由后台 worker 用同一 refund_no 幂等重放。
+func (q *Queries) ListStaleProcessingRefunds(ctx context.Context, arg ListStaleProcessingRefundsParams) ([]OrderRefund, error) {
+	rows, err := q.db.Query(ctx, listStaleProcessingRefunds, arg.ReviewedBefore, arg.Lim)
 	if err != nil {
 		return nil, err
 	}

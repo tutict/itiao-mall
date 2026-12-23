@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -540,7 +542,7 @@ func TestRefund_AdminCanReviewAnyMerchantRefund(t *testing.T) {
 	if err != nil {
 		t.Fatalf("申请退款失败: %v", err)
 	}
-	list, total, err := svc.ListAdminRefunds(ctx, string(domain.RefundRequested), 1, 50)
+	list, total, err := svc.ListAdminRefunds(ctx, []string{string(domain.RefundRequested)}, 1, 50)
 	if err != nil {
 		t.Fatalf("平台退款列表失败: %v", err)
 	}
@@ -552,6 +554,18 @@ func TestRefund_AdminCanReviewAnyMerchantRefund(t *testing.T) {
 	}
 	if !found || total < 1 {
 		t.Fatalf("平台退款列表未包含刚申请的退款单（total=%d）", total)
+	}
+	// 状态筛选对平台端同样生效：这张 REQUESTED 单不该出现在「已结束」筛选里。
+	finished, _, err := svc.ListAdminRefunds(ctx, []string{
+		string(domain.RefundRejected), string(domain.RefundFailed),
+	}, 1, 50)
+	if err != nil {
+		t.Fatalf("平台已结束筛选失败: %v", err)
+	}
+	for _, r := range finished {
+		if r.ID == refund.ID {
+			t.Fatalf("平台已结束筛选把 REQUESTED 退款单 %s 也返回了", refund.ID)
+		}
 	}
 	done, err := svc.ReviewAdminRefund(ctx, adminID, refund.ID, "APPROVE", "")
 	if err != nil {
@@ -650,16 +664,18 @@ func TestHandleNotify_DoesNotReopenRefundingOrder(t *testing.T) {
 }
 
 // errorRefundProvider 模拟渠道调用出错（超时/断连）：与「明确失败 Success=false」不同，
-// 结果未知，钱可能已经退了。
+// 结果未知，钱可能已经退了。记录每次调用的入参（用于断言重放沿用同一 refund_no）。
 type errorRefundProvider struct {
 	*payment.Mock
-	calls int
+	inputs []payment.RefundInput
 }
 
-func (p *errorRefundProvider) Refund(context.Context, payment.RefundInput) (payment.RefundOutput, error) {
-	p.calls++
+func (p *errorRefundProvider) Refund(_ context.Context, in payment.RefundInput) (payment.RefundOutput, error) {
+	p.inputs = append(p.inputs, in)
 	return payment.RefundOutput{}, errors.New("upstream timeout")
 }
+
+func (p *errorRefundProvider) calls() int { return len(p.inputs) }
 
 // 渠道调用出错（结果未知）不能当失败：退款单必须保持 PROCESSING、订单保持 REFUNDING，
 // 否则用户再次申请会拿到新的 refund_no，渠道侧可能二次退款。
@@ -684,8 +700,8 @@ func TestRefund_ProviderErrorKeepsProcessing(t *testing.T) {
 	if _, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "APPROVE", ""); err == nil {
 		t.Fatal("渠道调用出错时同意退款应返回错误（结果未知），不能当成成功")
 	}
-	if provider.calls != 1 {
-		t.Fatalf("渠道退款调用次数 = %d，want 1", provider.calls)
+	if provider.calls() != 1 {
+		t.Fatalf("渠道退款调用次数 = %d，want 1", provider.calls())
 	}
 
 	var status string
@@ -702,12 +718,23 @@ func TestRefund_ProviderErrorKeepsProcessing(t *testing.T) {
 	if gotOrder := orderDetail(t, svc, userID, order.Order.ID).Order.Status; gotOrder != string(domain.OrderRefunding) {
 		t.Fatalf("渠道出错后订单状态 = %s，want REFUNDING（不能恢复成可再次申请）", gotOrder)
 	}
-	// 再次裁决不得进入渠道：PROCESSING 不是可同意状态，状态机直接拒绝。
-	if _, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "APPROVE", ""); !errors.Is(err, domain.ErrInvalidTransition) {
-		t.Fatalf("PROCESSING 重复裁决错误 = %v，want ErrInvalidTransition", err)
+	// 对 PROCESSING 再次 APPROVE = 用同一 refund_no 幂等重放渠道退款（不是新建退款单）：
+	// 渠道仍出错则继续停 PROCESSING，绝不会换一张新单去二次退钱。
+	if _, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "APPROVE", ""); err == nil {
+		t.Fatal("渠道仍出错时重试应返回错误")
 	}
-	if provider.calls != 1 {
-		t.Fatalf("重复裁决不应再次调用渠道，calls = %d", provider.calls)
+	if provider.calls() != 2 {
+		t.Fatalf("重试应再次调用渠道，calls = %d，want 2", provider.calls())
+	}
+	if provider.inputs[1].RefundNo != provider.inputs[0].RefundNo || provider.inputs[0].RefundNo != refund.RefundNo {
+		t.Fatalf("重试必须沿用同一 refund_no（渠道幂等键）：%v", provider.inputs)
+	}
+	if gotOrder := orderDetail(t, svc, userID, order.Order.ID).Order.Status; gotOrder != string(domain.OrderRefunding) {
+		t.Fatalf("重试仍出错后订单状态 = %s，want REFUNDING", gotOrder)
+	}
+	// 驳回仍被状态机拒绝：PROCESSING 不能驳回，否则失败后订单恢复会与渠道结果打架。
+	if _, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "REJECT", "不该发生"); !errors.Is(err, domain.ErrInvalidTransition) {
+		t.Fatalf("PROCESSING 驳回错误 = %v，want ErrInvalidTransition", err)
 	}
 }
 
@@ -782,5 +809,505 @@ func TestRefund_RepeatPurchaseKeepsEntitlementForOtherPaidOrder(t *testing.T) {
 	}
 	if !revoked {
 		t.Fatal("两单都已退款后数字资源权益必须被撤销")
+	}
+}
+
+// ---- T1–T3 并发 / 覆盖守卫 ----
+
+// scriptedRefundProvider：前 failures 次渠道调用返回 error（模拟超时/断连），之后委托 mock 成功；
+// 记录每次入参，用来断言重放沿用同一 refund_no 与「渠道只被调用一次」。
+type scriptedRefundProvider struct {
+	*payment.Mock
+	mu       sync.Mutex
+	failures int
+	inputs   []payment.RefundInput
+}
+
+func (p *scriptedRefundProvider) Refund(ctx context.Context, in payment.RefundInput) (payment.RefundOutput, error) {
+	p.mu.Lock()
+	p.inputs = append(p.inputs, in)
+	n := len(p.inputs)
+	failN := p.failures
+	p.mu.Unlock()
+	if n <= failN {
+		return payment.RefundOutput{}, errors.New("upstream timeout")
+	}
+	return p.Mock.Refund(ctx, in)
+}
+
+func (p *scriptedRefundProvider) calls() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.inputs)
+}
+
+func (p *scriptedRefundProvider) refundNos() []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]string, 0, len(p.inputs))
+	for _, in := range p.inputs {
+		out = append(out, in.RefundNo)
+	}
+	return out
+}
+
+// T1：并发取消同一订单只有一个赢家。用行锁把先后顺序钉死：输家的 CancelOrder 已经读完旧快照、
+// 通过了 domain 状态机，正停在 UPDATE ... WHERE id=? AND status='PENDING_PAYMENT' 的锁等待上；
+// 赢家提交后，输家拿到 CAS 落空 → 必须是 ErrInvalidTransition，且不能把库存再释放一次。
+func TestFulfillment_ConcurrentCancelCASLoser(t *testing.T) {
+	svc, pool := newTestService(t)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 10)
+	cleanupOrdersForUser(t, pool, userID)
+
+	order, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 2}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	if got := stockOf(t, pool, skuID); got != 8 {
+		t.Fatalf("下单后库存 = %d，want 8", got)
+	}
+
+	// 赢家：另一连接拿住行锁并把状态改成 CANCELLED（先不提交）。
+	locker, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatalf("开启锁连接失败: %v", err)
+	}
+	defer func() { _ = locker.Rollback(ctx) }()
+	if _, err := locker.Exec(ctx, `SELECT id FROM orders WHERE id = $1 FOR UPDATE`, order.Order.ID); err != nil {
+		t.Fatalf("锁定订单失败: %v", err)
+	}
+	if _, err := locker.Exec(ctx, `UPDATE orders SET status = 'CANCELLED' WHERE id = $1`, order.Order.ID); err != nil {
+		t.Fatalf("改写订单状态失败: %v", err)
+	}
+
+	type outcome struct {
+		view *service.OrderView
+		err  error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		v, cerr := svc.CancelOrder(ctx, userID, order.Order.ID)
+		done <- outcome{v, cerr}
+	}()
+
+	// 等 CancelOrder 真的排在行锁上：证明它已进入 CAS 的 UPDATE，而不是在 domain 预检就被挡
+	// （两种情况错误表面一样，但只有前者覆盖 ErrNoRows → ErrInvalidTransition 的映射）。
+	deadline := time.Now().Add(10 * time.Second)
+	blocked := false
+	for time.Now().Before(deadline) {
+		select {
+		case out := <-done:
+			t.Fatalf("CancelOrder 在赢家提交前就返回了（err=%v），没走到 CAS 的 UPDATE", out.err)
+		default:
+		}
+		var waiters int
+		if err := pool.QueryRow(ctx, `
+			SELECT count(*) FROM pg_stat_activity
+			WHERE datname = current_database()
+			  AND wait_event_type = 'Lock'
+			  AND query ILIKE '%UPDATE orders%'`).Scan(&waiters); err != nil {
+			t.Fatalf("查询锁等待失败: %v", err)
+		}
+		if waiters > 0 {
+			blocked = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !blocked {
+		_ = locker.Rollback(ctx)
+		t.Fatal("等待 CancelOrder 在行锁上排队超时")
+	}
+
+	if err := locker.Commit(ctx); err != nil {
+		t.Fatalf("提交赢家事务失败: %v", err)
+	}
+	out := <-done
+	if !errors.Is(out.err, domain.ErrInvalidTransition) {
+		t.Fatalf("CAS 输家错误 = %v（view=%+v），want ErrInvalidTransition", out.err, out.view)
+	}
+	if got := orderDetail(t, svc, userID, order.Order.ID).Order.Status; got != string(domain.OrderCancelled) {
+		t.Fatalf("订单状态 = %s，want CANCELLED", got)
+	}
+	if got := stockOf(t, pool, skuID); got != 8 {
+		t.Fatalf("CAS 输家把库存又释放了一次：库存 = %d，want 8", got)
+	}
+}
+
+// T2：并发重复申请退款只能落一张退款单；其余请求走 CAS 失败 / 唯一索引回读分支，
+// 按幂等返回同一张，不能出现第二张活跃退款单。
+func TestRefund_ConcurrentRequestReturnsSameRefund(t *testing.T) {
+	svc, pool := newTestService(t)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 10)
+	cleanupOrdersForUser(t, pool, userID)
+
+	order, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, order)
+
+	const n = 4
+	type result struct {
+		refund *repo.OrderRefund
+		err    error
+	}
+	results := make(chan result, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			r, rerr := svc.RequestOrderRefund(ctx, userID, order.Order.ID, "并发申请")
+			results <- result{r, rerr}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	var ids []string
+	for res := range results {
+		if res.err != nil {
+			t.Fatalf("并发申请退款返回错误: %v", res.err)
+		}
+		if res.refund == nil {
+			t.Fatal("并发申请退款返回了空退款单")
+		}
+		ids = append(ids, res.refund.ID)
+	}
+	for _, id := range ids {
+		if id != ids[0] {
+			t.Fatalf("并发申请返回了不同的退款单: %v", ids)
+		}
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM order_refunds WHERE order_id = $1`, order.Order.ID).Scan(&rows); err != nil {
+		t.Fatalf("统计退款单失败: %v", err)
+	}
+	if rows != 1 {
+		t.Fatalf("同一订单落库退款单数 = %d，want 1", rows)
+	}
+	if got := orderDetail(t, svc, userID, order.Order.ID).Order.Status; got != string(domain.OrderRefunding) {
+		t.Fatalf("并发申请后订单状态 = %s，want REFUNDING", got)
+	}
+}
+
+// T2：并发同意同一笔退款申请，渠道退款只能被调用一次（BeginRefundProcessing 的 CAS 只放一个赢家），
+// 输家拿到 ErrInvalidTransition，不会出现两笔渠道退款。
+func TestRefund_ConcurrentApproveCallsChannelOnce(t *testing.T) {
+	provider := &scriptedRefundProvider{Mock: payment.NewMock()}
+	svc, pool := newTestServiceWithPayment(t, provider)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 10)
+	cleanupOrdersForUser(t, pool, userID)
+	merchantID := merchantIDForSku(t, pool, skuID)
+
+	order, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, order)
+	refund, err := svc.RequestOrderRefund(ctx, userID, order.Order.ID, "并发裁决")
+	if err != nil {
+		t.Fatalf("申请退款失败: %v", err)
+	}
+
+	const n = 2
+	type result struct {
+		refund *repo.OrderRefund
+		err    error
+	}
+	results := make(chan result, n)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			r, rerr := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "APPROVE", "")
+			results <- result{r, rerr}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(results)
+
+	won, lost := 0, 0
+	for res := range results {
+		switch {
+		case res.err == nil:
+			if res.refund == nil || res.refund.Status != string(domain.RefundSucceeded) {
+				t.Fatalf("并发裁决赢家结果 = %+v，want SUCCEEDED", res.refund)
+			}
+			won++
+		case errors.Is(res.err, domain.ErrInvalidTransition):
+			lost++
+		default:
+			t.Fatalf("并发裁决意外错误: %v", res.err)
+		}
+	}
+	if won != 1 || lost != 1 {
+		t.Fatalf("并发裁决结果 = %d 成功 / %d 冲突，want 1/1", won, lost)
+	}
+	if provider.calls() != 1 {
+		t.Fatalf("渠道退款被调用 %d 次，want 1（并发双批不能二次退款）", provider.calls())
+	}
+	if got := orderDetail(t, svc, userID, order.Order.ID).Order.Status; got != string(domain.OrderRefunded) {
+		t.Fatalf("并发裁决后订单状态 = %s，want REFUNDED", got)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `SELECT status FROM order_refunds WHERE id = $1`, refund.ID).Scan(&status); err != nil {
+		t.Fatalf("查询退款单状态失败: %v", err)
+	}
+	if status != string(domain.RefundSucceeded) {
+		t.Fatalf("退款单状态 = %s，want SUCCEEDED", status)
+	}
+}
+
+// T2：历史混合商户订单（merchant_id IS NULL）不能在线上申请退款：必须回 ErrConflict，
+// 订单保持原状态、不落退款单。
+func TestRefund_LegacyOrderWithoutMerchantIsRejected(t *testing.T) {
+	svc, pool := newTestService(t)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 10)
+	cleanupOrdersForUser(t, pool, userID)
+
+	order, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, order)
+	if _, err := pool.Exec(ctx, `UPDATE orders SET merchant_id = NULL WHERE id = $1`, order.Order.ID); err != nil {
+		t.Fatalf("清空订单 merchant_id 失败: %v", err)
+	}
+	if _, err := svc.RequestOrderRefund(ctx, userID, order.Order.ID, "历史无商户订单"); !errors.Is(err, domain.ErrConflict) {
+		t.Fatalf("无归属商户订单申请退款错误 = %v，want ErrConflict", err)
+	}
+	if got := orderDetail(t, svc, userID, order.Order.ID).Order.Status; got != string(domain.OrderPaid) {
+		t.Fatalf("拒绝后订单状态 = %s，want PAID", got)
+	}
+	var rows int
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM order_refunds WHERE order_id = $1`, order.Order.ID).Scan(&rows); err != nil {
+		t.Fatalf("统计退款单失败: %v", err)
+	}
+	if rows != 0 {
+		t.Fatalf("被拒申请不应落退款单，实际 %d 张", rows)
+	}
+}
+
+// T3：ListMerchantRefunds 此前在全部测试里 0 调用（删掉 merchant_id 过滤或状态筛选都不会红）。
+// 这里钉住：只返回本店铺退款单；status 可传多个（「已结束」= SUCCEEDED,REJECTED,FAILED）；陌生人看不到。
+func TestRefund_MerchantListIsolationAndStatusFilter(t *testing.T) {
+	svc, pool := newTestService(t)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 10)
+	cleanupOrdersForUser(t, pool, userID)
+	merchantID := merchantIDForSku(t, pool, skuID)
+	stranger := insertUser(t, pool, "merchant")
+
+	// 第一单：申请后退款被驳回（REJECTED）。
+	first, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, first)
+	firstRefund, err := svc.RequestOrderRefund(ctx, userID, first.Order.ID, "会被驳回")
+	if err != nil {
+		t.Fatalf("第一单申请退款失败: %v", err)
+	}
+	rejected, err := svc.ReviewMerchantRefund(ctx, merchantID, firstRefund.ID, "REJECT", "已备货")
+	if err != nil || rejected.Status != string(domain.RefundRejected) {
+		t.Fatalf("驳回第一单退款 = (%+v, %v)", rejected, err)
+	}
+	// 第二单：申请后同意（SUCCEEDED）。
+	second, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, second)
+	secondRefund, err := svc.RequestOrderRefund(ctx, userID, second.Order.ID, "会被同意")
+	if err != nil {
+		t.Fatalf("第二单申请退款失败: %v", err)
+	}
+	if _, err := svc.ReviewMerchantRefund(ctx, merchantID, secondRefund.ID, "APPROVE", ""); err != nil {
+		t.Fatalf("同意第二单退款失败: %v", err)
+	}
+
+	// 全部：本店铺两张；陌生人 0 张（merchant_id 过滤生效）。
+	all, total, err := svc.ListMerchantRefunds(ctx, merchantID, nil, 1, 50)
+	if err != nil {
+		t.Fatalf("商户退款列表失败: %v", err)
+	}
+	if total != 2 || len(all) != 2 {
+		t.Fatalf("商户退款列表 = %d 张 / total=%d，want 2/2", len(all), total)
+	}
+	others, otherTotal, err := svc.ListMerchantRefunds(ctx, stranger, nil, 1, 50)
+	if err != nil {
+		t.Fatalf("陌生商户退款列表失败: %v", err)
+	}
+	if otherTotal != 0 || len(others) != 0 {
+		t.Fatalf("陌生商户看到了他人退款单: total=%d len=%d", otherTotal, len(others))
+	}
+	// 单状态筛选只命中对应那张；REQUESTED 没有。
+	onlyRejected, rejTotal, err := svc.ListMerchantRefunds(ctx, merchantID, []string{string(domain.RefundRejected)}, 1, 50)
+	if err != nil || rejTotal != 1 || len(onlyRejected) != 1 || onlyRejected[0].ID != rejected.ID {
+		t.Fatalf("REJECTED 筛选结果不对: len=%d total=%d err=%v", len(onlyRejected), rejTotal, err)
+	}
+	requested, reqTotal, err := svc.ListMerchantRefunds(ctx, merchantID, []string{string(domain.RefundRequested)}, 1, 50)
+	if err != nil || reqTotal != 0 || len(requested) != 0 {
+		t.Fatalf("REQUESTED 筛选应为空: len=%d total=%d err=%v", len(requested), reqTotal, err)
+	}
+	// 多状态筛选（管理端「已结束」按钮的同一查询口径）：两张终态单都在。
+	ended, endedTotal, err := svc.ListMerchantRefunds(ctx, merchantID, []string{
+		string(domain.RefundSucceeded), string(domain.RefundRejected), string(domain.RefundFailed),
+	}, 1, 50)
+	if err != nil || endedTotal != 2 || len(ended) != 2 {
+		t.Fatalf("已结束（多状态）筛选结果不对: len=%d total=%d err=%v", len(ended), endedTotal, err)
+	}
+}
+
+// S2：渠道调用出错后停在 PROCESSING 的退款单由补偿扫描以同一 refund_no 幂等重放并落终态；
+// 未超时的 PROCESSING 不抢跑，终态不再被重复补偿。
+func TestRefund_CompensationReprocessesStaleProcessing(t *testing.T) {
+	provider := &scriptedRefundProvider{Mock: payment.NewMock(), failures: 1}
+	svc, pool := newTestServiceWithPayment(t, provider)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 10)
+	cleanupOrdersForUser(t, pool, userID)
+	merchantID := merchantIDForSku(t, pool, skuID)
+
+	order, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, order)
+	refund, err := svc.RequestOrderRefund(ctx, userID, order.Order.ID, "渠道第一次会超时")
+	if err != nil {
+		t.Fatalf("申请退款失败: %v", err)
+	}
+
+	if _, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "APPROVE", ""); err == nil {
+		t.Fatal("渠道出错时同意退款应返回错误")
+	}
+	// 刚进入 PROCESSING 的退款单还没超时：补偿扫描不能抢跑。
+	if _, err := svc.CompensateProcessingRefunds(ctx, time.Minute, 10); err != nil {
+		t.Fatalf("补偿扫描失败: %v", err)
+	}
+	if provider.calls() != 1 {
+		t.Fatalf("未超时的 PROCESSING 退款单不应被补偿：渠道调用次数 = %d，want 1", provider.calls())
+	}
+	if got, err := svc.GetOrderRefund(ctx, userID, order.Order.ID); err != nil || got.Status != string(domain.RefundProcessing) {
+		t.Fatalf("未超时退款单状态 = (%+v, %v)，want PROCESSING", got, err)
+	}
+
+	// 回拨 reviewed_at，模拟「已经等了超过 staleAfter」。
+	if _, err := pool.Exec(ctx, `UPDATE order_refunds SET reviewed_at = now() - interval '10 minutes' WHERE id = $1`, refund.ID); err != nil {
+		t.Fatalf("回拨 reviewed_at 失败: %v", err)
+	}
+	done, err := svc.CompensateProcessingRefunds(ctx, time.Minute, 10)
+	if err != nil {
+		t.Fatalf("补偿扫描失败: %v", err)
+	}
+	if done < 1 {
+		t.Fatalf("补偿落终态笔数 = %d，want >= 1", done)
+	}
+	if provider.calls() != 2 {
+		t.Fatalf("渠道退款调用次数 = %d，want 2（首调失败 + 补偿重放）", provider.calls())
+	}
+	nos := provider.refundNos()
+	if len(nos) != 2 || nos[0] != refund.RefundNo || nos[1] != refund.RefundNo {
+		t.Fatalf("补偿必须用同一 refund_no 重放（渠道幂等键），实际 %v want %s", nos, refund.RefundNo)
+	}
+	cur, err := svc.GetOrderRefund(ctx, userID, order.Order.ID)
+	if err != nil || cur.Status != string(domain.RefundSucceeded) || cur.ProviderRefundID != "mock_refund_"+refund.RefundNo {
+		t.Fatalf("补偿后退款单 = (%+v, %v)，want SUCCEEDED", cur, err)
+	}
+	if got := orderDetail(t, svc, userID, order.Order.ID).Order.Status; got != string(domain.OrderRefunded) {
+		t.Fatalf("补偿后订单状态 = %s，want REFUNDED", got)
+	}
+
+	// 终态不再被扫描：再跑一轮不产生新的渠道调用。
+	if _, err := svc.CompensateProcessingRefunds(ctx, time.Minute, 10); err != nil {
+		t.Fatalf("第二次补偿扫描失败: %v", err)
+	}
+	if provider.calls() != 2 {
+		t.Fatalf("终态退款单不应被重复补偿：渠道调用次数 = %d，want 2", provider.calls())
+	}
+}
+
+// ---- M5：契约字段上限落地（按字符数，不是字节数）----
+
+// 契约 ShipOrderRequest 的 maxLength 是 carrier 50 / tracking_no 64；service 必须回 400，
+// 且被拒的发货不能留下任何写入。紧贴边界外侧（恰好 50/64）必须放行。
+func TestFulfillment_ShipFieldLengthMatchesContract(t *testing.T) {
+	svc, pool := newTestService(t)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 5)
+	cleanupOrdersForUser(t, pool, userID)
+	merchantID := merchantIDForSku(t, pool, skuID)
+
+	order, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, order)
+
+	// 51 个汉字是 153 字节：必须按字符数拒绝，不能按字节数误拦正常值、也不能放行超长值。
+	if _, err := svc.ShipOrder(ctx, merchantID, order.Order.ID, strings.Repeat("顺", 51), "SF000"); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("51 字符承运商错误 = %v，want ErrValidation", err)
+	}
+	if _, err := svc.ShipOrder(ctx, merchantID, order.Order.ID, "顺丰", strings.Repeat("N", 65)); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("65 字符物流单号错误 = %v，want ErrValidation", err)
+	}
+	detail := orderDetail(t, svc, userID, order.Order.ID)
+	if detail.Order.Status != string(domain.OrderPaid) || detail.Order.ShippingCarrier != "" || detail.Order.ShippingTrackingNo != "" {
+		t.Fatalf("超长发货被拒后订单被改动: %+v", detail.Order)
+	}
+	// 紧贴边界外侧：恰好 50 / 64 字符放行。
+	if _, err := svc.ShipOrder(ctx, merchantID, order.Order.ID, strings.Repeat("顺", 50), strings.Repeat("N", 64)); err != nil {
+		t.Fatalf("恰好 50/64 字符应允许发货: %v", err)
+	}
+}
+
+// 契约 RequestRefundRequest.reason 与 ReviewRefundRequest.reject_reason 上限 500：
+// 501 字符回 400 且不落库；恰好 500 字符放行（按字符数算，中文 1500 字节）。
+func TestRefund_TextLengthMatchesContract(t *testing.T) {
+	svc, pool := newTestService(t)
+	ctx := context.Background()
+	skuID, userID := seedStockFixture(t, pool, 5)
+	cleanupOrdersForUser(t, pool, userID)
+	merchantID := merchantIDForSku(t, pool, skuID)
+
+	order, err := svc.CreateOrder(ctx, userID, "", []service.OrderLineInput{{SkuID: skuID, Qty: 1}})
+	if err != nil {
+		t.Fatalf("下单失败: %v", err)
+	}
+	payOrder(t, svc, order)
+
+	if _, err := svc.RequestOrderRefund(ctx, userID, order.Order.ID, strings.Repeat("退", 501)); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("501 字符退款原因错误 = %v，want ErrValidation", err)
+	}
+	if got := orderDetail(t, svc, userID, order.Order.ID).Order.Status; got != string(domain.OrderPaid) {
+		t.Fatalf("超长原因被拒后订单状态 = %s，want PAID", got)
+	}
+	refund, err := svc.RequestOrderRefund(ctx, userID, order.Order.ID, strings.Repeat("退", 500))
+	if err != nil {
+		t.Fatalf("恰好 500 字符应允许申请退款: %v", err)
+	}
+	if _, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "REJECT", strings.Repeat("驳", 501)); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("501 字符驳回原因错误 = %v，want ErrValidation", err)
+	}
+	if got, err := svc.GetOrderRefund(ctx, userID, order.Order.ID); err != nil || got.Status != string(domain.RefundRequested) {
+		t.Fatalf("超长驳回被拒后退款单 = (%+v, %v)，want REQUESTED", got, err)
+	}
+	rejected, err := svc.ReviewMerchantRefund(ctx, merchantID, refund.ID, "REJECT", strings.Repeat("驳", 500))
+	if err != nil || rejected.Status != string(domain.RefundRejected) {
+		t.Fatalf("恰好 500 字符驳回 = (%+v, %v)，want REJECTED", rejected, err)
 	}
 }

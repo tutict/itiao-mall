@@ -124,11 +124,13 @@ func (h *coreHandler) ListMerchantRefunds(ctx context.Context, req gen.ListMerch
 	}
 	page := derefInt32(req.Params.Page, 1)
 	pageSize := derefInt32(req.Params.PageSize, 20)
-	status := ""
+	var statuses []string
 	if req.Params.Status != nil {
-		status = string(*req.Params.Status)
+		for _, st := range *req.Params.Status {
+			statuses = append(statuses, string(st))
+		}
 	}
-	refunds, total, err := h.svc.ListMerchantRefunds(ctx, claims.UserID, status, page, pageSize)
+	refunds, total, err := h.svc.ListMerchantRefunds(ctx, claims.UserID, statuses, page, pageSize)
 	if err != nil {
 		return nil, err
 	}
@@ -162,11 +164,13 @@ func (h *coreHandler) ReviewMerchantRefund(ctx context.Context, req gen.ReviewMe
 func (h *coreHandler) ListAdminRefunds(ctx context.Context, req gen.ListAdminRefundsRequestObject) (gen.ListAdminRefundsResponseObject, error) {
 	page := derefInt32(req.Params.Page, 1)
 	pageSize := derefInt32(req.Params.PageSize, 20)
-	status := ""
+	var statuses []string
 	if req.Params.Status != nil {
-		status = string(*req.Params.Status)
+		for _, st := range *req.Params.Status {
+			statuses = append(statuses, string(st))
+		}
 	}
-	refunds, total, err := h.svc.ListAdminRefunds(ctx, status, page, pageSize)
+	refunds, total, err := h.svc.ListAdminRefunds(ctx, statuses, page, pageSize)
 	if err != nil {
 		return nil, err
 	}

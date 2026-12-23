@@ -21,9 +21,9 @@ func (h *coreHandler) ListProductReviews(ctx context.Context, req gen.ListProduc
 	if err != nil {
 		return nil, err
 	}
-	items := make([]gen.ProductReview, 0, len(view.Items))
+	items := make([]gen.PublicProductReview, 0, len(view.Items))
 	for _, rv := range view.Items {
-		items = append(items, toGenProductReview(rv))
+		items = append(items, toGenPublicProductReview(rv))
 	}
 	return gen.ListProductReviews200JSONResponse{
 		Items:     items,
