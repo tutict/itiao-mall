@@ -25,8 +25,7 @@
 
 用法
 ----
-    C:/Users/tutic/.workbuddy/binaries/python/versions/3.13.12/python.exe \
-        scripts/verify-guards.py
+    python -u scripts/verify-guards.py
 
     # 分批跑（每条变异都要跑一遍全量测试，30+ 条一起跑会超时）
     ... scripts/verify-guards.py --from 14 --to 19 --no-baseline
@@ -1660,6 +1659,179 @@ MUTATIONS: list[Mutation] = [
         why="pageSize=1（如评价每页 1 条）时 maxPage 回绕成负数，任何页都被夹成负页，"
         "offset 再回绕成巨大正数：查询恒返回空集且 offset 仍为正数，"
         "旧的『offset 不能为负』守卫看不出来。",
+    ),
+    # ---- T1–T3 并发/CAS 覆盖 + S2 退款补偿 + S4 公开评价 + M5 长度校验（2026-12-23）----
+    Mutation(
+        ident="M101 订单状态迁移丢掉 CAS 的 from_status 条件",
+        rel_path="services/api/internal/repo/fulfillment_refunds.sql.go",
+        old="WHERE id = $2::uuid\n  AND status = $3::text\nRETURNING",
+        new="WHERE id = $2::uuid\nRETURNING",
+        expect_fail=[
+            "TestTransitionOrderTx_CASLoserMapsToErrInvalidTransition",
+            "TestFulfillment_ConcurrentCancelCASLoser",
+        ],
+        why="并发取消/支付/退款同时改同一订单时，后到者会把已被别人改过的订单再改一次"
+        "（Cancelled 订单被再次释放库存、或退款中订单被发货），没有任何信号。",
+    ),
+    Mutation(
+        ident="M102 CAS 输家的 ErrNoRows 不再映射为 ErrInvalidTransition",
+        rel_path="services/api/internal/service/fulfillment.go",
+        old="\t\tif errors.Is(err, pgx.ErrNoRows) {\n"
+            "\t\t\treturn repo.Order{}, fmt.Errorf(\"%w: 订单状态已被其他操作改变\", domain.ErrInvalidTransition)\n"
+            "\t\t}",
+        new="\t\tif errors.Is(err, pgx.ErrNoRows) {\n"
+            "\t\t\treturn repo.Order{}, err\n"
+            "\t\t}",
+        expect_fail=[
+            "TestTransitionOrderTx_CASLoserMapsToErrInvalidTransition",
+            "TestFulfillment_ConcurrentCancelCASLoser",
+        ],
+        why="CAS 失败冒泡为 pgx.ErrNoRows：HTTP 层映射成 500 而不是 409，"
+        "并发重复取消/退款的客户端看到『系统错误』并重试。",
+    ),
+    Mutation(
+        ident="M103 商户退款列表丢掉 merchant_id 过滤（跨租户可见）",
+        rel_path="services/api/internal/repo/fulfillment_refunds.sql.go",
+        old="WHERE merchant_id = $1::uuid\n  AND ($2::text[] IS NULL OR status = ANY($2::text[]))\nORDER BY created_at DESC, id DESC",
+        new="WHERE ($2::text[] IS NULL OR status = ANY($2::text[]))\nORDER BY created_at DESC, id DESC",
+        expect_fail=["TestRefund_MerchantListIsolationAndStatusFilter"],
+        why="任一商户都能列出平台上所有商户的退款单（金额、原因、订单号），"
+        "而按 ID 裁决仍被 service 拦住 —— 只有列表隔离用例抓得住。",
+    ),
+    Mutation(
+        ident="M104 商户退款列表忽略 status 筛选",
+        rel_path="services/api/internal/service/refund.go",
+        old="\t\tStatuses:   normalizeRefundStatuses(statuses),",
+        new="\t\tStatuses:   nil,",
+        expect_fail=["TestRefund_MerchantListIsolationAndStatusFilter"],
+        why="选『待处理』把已驳回/已成功的退款单也混进来，运营按状态处理售后时"
+        "会重复裁决已被处理的单（409），且『已结束』筛选数字永远对不上。",
+    ),
+    Mutation(
+        ident="M105 平台退款列表忽略 status 筛选",
+        rel_path="services/api/internal/service/refund.go",
+        old="\tstatusFilter := normalizeRefundStatuses(statuses)\n"
+            "\trefunds, err := s.Q.ListAllRefunds(ctx, repo.ListAllRefundsParams{",
+        new="\tvar statusFilter []string\n"
+            "\trefunds, err := s.Q.ListAllRefunds(ctx, repo.ListAllRefundsParams{",
+        expect_fail=["TestRefund_AdminCanReviewAnyMerchantRefund"],
+        why="平台端筛选按钮形同虚设：点『已结束』仍返回全部退款单，"
+        "而商户端筛选是好的 —— 两处实现只改对了一处。",
+    ),
+    Mutation(
+        ident="M106 对 PROCESSING 的 APPROVE 不再重放渠道退款",
+        rel_path="services/api/internal/service/refund.go",
+        old="\t\tif cur == domain.RefundProcessing {\n"
+            "\t\t\t// 已同意并进入渠道退款，但结果没有落成终态（渠道调用出错、或落盘前进程中断）。\n"
+            "\t\t\t// 对 PROCESSING 的 APPROVE 语义是「用同一 refund_no 幂等重试」而不是 409：\n"
+            "\t\t\t// 渠道按 refund_no 去重，重放不会二次退钱；重试成功即落终态。\n"
+            "\t\t\treturn s.retryProcessingRefund(ctx, refund)\n"
+            "\t\t}",
+        new="\t\tif false && cur == domain.RefundProcessing {\n"
+            "\t\t\treturn s.retryProcessingRefund(ctx, refund)\n"
+            "\t\t}",
+        expect_fail=["TestRefund_ProviderErrorKeepsProcessing"],
+        why="渠道退款出错后停在 PROCESSING 的退款单，再点同意只会得到 409："
+        "钱可能已经退了但本地永远不知道，商户/平台也没有任何手动恢复手段。",
+    ),
+    Mutation(
+        ident="M107 补偿扫描不看 stale 门槛（刚进入处理中的单也被重放）",
+        rel_path="services/api/internal/service/refund.go",
+        old="\tcutoff := s.clock().Add(-staleAfter)",
+        new="\tcutoff := s.clock().Add(staleAfter)",
+        expect_fail=["TestRefund_CompensationReprocessesStaleProcessing"],
+        why="补偿扫描与正在调渠道的请求抢跑：同一 refund_no 被并发重放，"
+        "且每一轮扫描都会把刚进入 PROCESSING 的单再打一遍渠道。",
+    ),
+    Mutation(
+        ident="M108 补偿扫描只计数不重放渠道退款",
+        rel_path="services/api/internal/service/refund.go",
+        old="\t\tout, rerr := s.retryProcessingRefund(ctx, r)",
+        new="\t\tout, rerr := &r, error(nil)",
+        expect_fail=["TestRefund_CompensationReprocessesStaleProcessing"],
+        why="后台 worker 看起来在跑、日志还报『补偿完成』，但渠道从未被重试："
+        "PROCESSING 退款单永远停在处理中，订单永远卡在退款中。",
+    ),
+    Mutation(
+        ident="M109 公开评价列表填回内部主键 OrderItemID",
+        rel_path="services/api/internal/service/reviews_favorites.go",
+        old="\t\t// 刻意不填 OrderItemID：这是匿名可读的公开列表，不暴露其他用户的订单明细主键。\n"
+            "\t\titems = append(items, ReviewView{\n"
+            "\t\t\tID:        r.ID,\n"
+            "\t\t\tProductID: productID,",
+        new="\t\titems = append(items, ReviewView{\n"
+            "\t\t\tID:          r.ID,\n"
+            "\t\t\tOrderItemID: r.ID,\n"
+            "\t\t\tProductID:   productID,",
+        expect_fail=["TestReview_CreateRulesAndAggregates"],
+        why="匿名商品页把订单明细级内部 ID 暴露给所有人（S4）："
+        "结合接口枚举可拼出业务量痕迹，且这是跨用户数据边界的泄漏。",
+    ),
+    Mutation(
+        ident="M110 绕过承运商名称 50 字上限",
+        rel_path="services/api/internal/service/fulfillment.go",
+        old="\tif utf8.RuneCountInString(carrier) > maxShipCarrierRunes {\n"
+            "\t\treturn nil, domain.UserFacingf(\"承运商名称不能超过 50 个字\", domain.ErrValidation)\n"
+            "\t}",
+        new="\tif false && utf8.RuneCountInString(carrier) > maxShipCarrierRunes {\n"
+            "\t\treturn nil, domain.UserFacingf(\"承运商名称不能超过 50 个字\", domain.ErrValidation)\n"
+            "\t}",
+        expect_fail=["TestFulfillment_ShipFieldLengthMatchesContract"],
+        why="超过契约 maxLength 的承运商名称直接撞 DB CHECK 变成 500 而非 400 文案；"
+        "若 CHECK 缺失则超长字符串入库，页面与导出全部错位。",
+    ),
+    Mutation(
+        ident="M111 绕过物流单号 64 字上限",
+        rel_path="services/api/internal/service/fulfillment.go",
+        old="\tif utf8.RuneCountInString(trackingNo) > maxTrackingNoRunes {\n"
+            "\t\treturn nil, domain.UserFacingf(\"物流单号不能超过 64 个字\", domain.ErrValidation)\n"
+            "\t}",
+        new="\tif false && utf8.RuneCountInString(trackingNo) > maxTrackingNoRunes {\n"
+            "\t\treturn nil, domain.UserFacingf(\"物流单号不能超过 64 个字\", domain.ErrValidation)\n"
+            "\t}",
+        expect_fail=["TestFulfillment_ShipFieldLengthMatchesContract"],
+        why="超长物流单号绕过 service 校验：前端 maxLength 只是体验，绕过客户端即可写入，"
+        "DB CHECK 兜底时响应退化成 500。",
+    ),
+    Mutation(
+        ident="M112 绕过退款原因 500 字上限",
+        rel_path="services/api/internal/service/refund.go",
+        old="\tif utf8.RuneCountInString(reason) > maxRefundReasonRunes {\n"
+            "\t\treturn nil, domain.UserFacingf(\"退款原因不能超过 500 个字\", domain.ErrValidation)\n"
+            "\t}",
+        new="\tif false && utf8.RuneCountInString(reason) > maxRefundReasonRunes {\n"
+            "\t\treturn nil, domain.UserFacingf(\"退款原因不能超过 500 个字\", domain.ErrValidation)\n"
+            "\t}",
+        expect_fail=["TestRefund_TextLengthMatchesContract"],
+        why="超过契约上限的退款原因撞 DB CHECK 变成 500 而不是 400 文案；"
+        "额度/列表页也会被超长文本撑坏。",
+    ),
+    Mutation(
+        ident="M113 绕过驳回原因 500 字上限",
+        rel_path="services/api/internal/service/refund.go",
+        old="\tif utf8.RuneCountInString(rejectReason) > maxRejectReasonRunes {\n"
+            "\t\treturn nil, domain.UserFacingf(\"驳回原因不能超过 500 个字\", domain.ErrValidation)\n"
+            "\t}",
+        new="\tif false && utf8.RuneCountInString(rejectReason) > maxRejectReasonRunes {\n"
+            "\t\treturn nil, domain.UserFacingf(\"驳回原因不能超过 500 个字\", domain.ErrValidation)\n"
+            "\t}",
+        expect_fail=["TestRefund_TextLengthMatchesContract"],
+        why="超长驳回原因直撞 DB CHECK：用户看到 500 文案而不是具体的字数提示，"
+        "且驳回请求已把订单状态恢复后再回滚，错误路径更难排查。",
+    ),
+    Mutation(
+        ident="M114 历史无商户订单允许线上申请退款",
+        rel_path="services/api/internal/service/refund.go",
+        old="\tif !order.MerchantID.Valid {\n"
+            "\t\t// 历史混合商户订单没有 merchant_id，退款单必须归属一个商户，无法线上受理。\n"
+            "\t\treturn nil, domain.UserFacingf(\"该订单未归属商户，暂不支持在线退款\", domain.ErrConflict)\n"
+            "\t}",
+        new="\tif false && !order.MerchantID.Valid {\n"
+            "\t\treturn nil, domain.UserFacingf(\"该订单未归属商户，暂不支持在线退款\", domain.ErrConflict)\n"
+            "\t}",
+        expect_fail=["TestRefund_LegacyOrderWithoutMerchantIsRejected"],
+        why="无商户订单在申请退款时撞外键/ uuid 转换错误变成 500，且事务语义不清；"
+        "正确行为是下单前就给出 409 文案。",
     ),
 ]
 
